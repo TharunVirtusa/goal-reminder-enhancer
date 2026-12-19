@@ -14,7 +14,7 @@ var REMINDER_DEFAULTS = {
 var DEFAULTS = [
   { name: "GATE CS preparation", kind: "timer", goal: 90 },
   { name: "GATE EC preparation", kind: "timer", goal: 90 },
-  { name: "Solve GATE PYQs", kind: "count", goal: 20, unit: "questions" },
+  { name: "Solve GATE PYQs", kind: "pyq", goal: 20, unit: "questions" },
   { name: "Research", kind: "timer", goal: 60 },
   { name: "Play on Lichess", kind: "lichess", goal: 0 },
   { name: "Flute practice", kind: "timer", goal: 20 },
@@ -35,12 +35,12 @@ var LANG_NAME = { ko: "Korean", es: "Spanish", zh: "Chinese" };
 var FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.600 1.800c.5 3.400-1.300 5-2.900 6.900-1.600 1.900-3.300 3.700-3.300 6.500 0 3.600 2.700 6.300 5.600 6.300s5.600-2.700 5.600-6.300c0-2.400-1.100-4-2.200-5.300-.3 1.500-1.100 2.400-2 2.700.7-4 .1-8-.8-10.800z"/></svg>';
 var INFO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>';
 var LI_LABEL = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical" };
-var TAB_TITLES = { today: "Today", progress: "Progress", settings: "Settings" };
+var TAB_TITLES = { today: "Today", gate: "GATE", progress: "Progress", settings: "Settings" };
 
 /* ================= state ================= */
 var state = {
   habits: [], days: {}, settings: { lichess: "", timer: null, welcomed: false },
-  ready: false, mode: "loading", tab: "today", today: C.dayKey(new Date()),
+  ready: false, mode: "loading", tab: "today", gateTab: "cs", openSub: {}, today: C.dayKey(new Date()),
   sheet: null, lich: { busy: false, msg: "", err: "", at: 0 }, duo: { busy: false, msg: "", err: "", at: 0, since: "" }
 };
 var cube = { running: false, armed: false, start: 0, raf: 0 };
@@ -352,7 +352,7 @@ function settingsHTML() {
   h += '<div class="sec"><h2>Practices</h2><p>Changes start tomorrow</p></div><div class="group">' + state.habits.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0); }).map(function (p) {
     var arch = p.archivedFrom && p.archivedFrom <= state.today, goalNow = C.effectiveGoal(p, state.today);
     var pending = p.pending && p.pending.from > state.today ? " · changes to " + p.pending.goal + (p.kind === "timer" ? " min" : "") + " tomorrow" : "";
-    var sub = p.kind === "lichess" ? "Verified by Lichess" : p.kind === "duolingo" ? "Verified by Duolingo XP" : (p.kind === "timer" ? "Timer, " + goalNow + " min" : (p.kind === "cube" ? "Cube timer, " + goalNow + " solves" : "Counter, " + goalNow + " " + (p.unit || "items"))) + pending;
+    var sub = p.kind === "lichess" ? "Verified by Lichess" : p.kind === "duolingo" ? "Verified by Duolingo XP" : p.kind === "pyq" ? "Counts questions solved on the GATE tab, " + goalNow + " a day" : (p.kind === "timer" ? "Timer, " + goalNow + " min" : (p.kind === "cube" ? "Cube timer, " + goalNow + " solves" : "Counter, " + goalNow + " " + (p.unit || "items"))) + pending;
     if (p.archivedFrom && p.archivedFrom > state.today) sub += " · archives tomorrow";
     return '<div class="row' + (arch ? " dim" : "") + '"><div class="l"><b>' + esc(p.name) + "</b><small>" + esc(sub) + '</small></div><div class="inline" style="width:auto;align-items:center">' +
       (p.kind !== "lichess" && p.kind !== "duolingo" && !arch ? '<input class="goal num" id="goal-' + esc(p.id) + '" type="number" inputmode="numeric" min="1" max="999" value="' + goalNow + '" aria-label="Target for ' + esc(p.name) + '" data-goal="' + esc(p.id) + '">' : "") +
@@ -425,6 +425,59 @@ function verifyDuolingo() {
   }).catch(function (e) { state.duo.err = duoMessage(e); }).then(function () { state.duo.busy = false; renderAll(); });
 }
 
+/* ---- GATE tab ---- */
+var PAPER_NAME = { cs: "Computer Science (CS)", ec: "Electronics and Communication (EC)" };
+function pyqMark(paper, id, right) {
+  var before = snap(), d = getDay(state.today), pyq = d.pyq = d.pyq || {}, m = pyq[paper] = pyq[paper] || {};
+  if (right) { if (m[id]) m[id] = m[id] === "c" ? "d" : "c"; }
+  else if (m[id]) delete m[id]; else m[id] = "d";
+  var pyqHabit = state.habits.filter(function (h) { return h.kind === "pyq"; })[0];
+  if (pyqHabit) {
+    lockGoal(pyqHabit, d, state.today);
+    d.progress[pyqHabit.id] = Object.keys(pyq.cs || {}).length + Object.keys(pyq.ec || {}).length;
+  }
+  commitDay(state.today); vibe(10); celebrate(before); renderAll();
+}
+function gateHTML() {
+  var G = self.GateData, paper = state.gateTab, d = today(), st = (d && d.pyq && d.pyq[paper]) || {};
+  var gs = (state.settings.gate && state.settings.gate[paper]) || {};
+  var h = '<div class="seg" role="group" aria-label="Paper">' + ["cs", "ec"].map(function (p) {
+    return '<button type="button" class="' + (p === paper ? "on" : "") + '" data-act="gate-paper" data-p="' + p + '" aria-pressed="' + (p === paper) + '">' + p.toUpperCase() + "</button>";
+  }).join("") + "</div>";
+
+  var picks = G.pickPyqs(paper, state.today), solved = picks.filter(function (x) { return st[x.id]; }).length;
+  var right = picks.filter(function (x) { return st[x.id] === "c"; }).length;
+  h += '<div class="sec"><h2>Today\'s PYQs</h2><p class="num">' + solved + " of " + picks.length + " solved" + (solved ? " · " + right + " right" : "") + "</p></div><div class=\"panel\">";
+  h += picks.map(function (x) {
+    var s = st[x.id];
+    return '<div class="pyq' + (s ? " on" : "") + '"><div class="l"><b>GATE ' + x.year + " · " + esc(x.set) + '</b><span class="s">Question ' + x.q + '</span></div>' +
+      '<a class="lnk" href="' + x.qp + '" target="_blank" rel="noopener">Paper</a><a class="lnk" href="' + x.key + '" target="_blank" rel="noopener">Key</a>' +
+      '<button type="button" class="mk' + (s ? " on" : "") + '" data-act="pyq-done" data-p="' + paper + '" data-id="' + x.id + '" aria-pressed="' + !!s + '" aria-label="Solved question ' + x.q + " of " + x.year + '">' + (s ? "Solved" : "Solve") + "</button>" +
+      '<button type="button" class="mk' + (s === "c" ? " good" : "") + '" data-act="pyq-right" data-p="' + paper + '" data-id="' + x.id + '"' + (s ? "" : " disabled") + ' aria-pressed="' + (s === "c") + '">Right</button></div>';
+  }).join("");
+  h += '<p class="note" style="margin-top:12px">Questions come from the core section, Q11 to Q65, of the 2021 to 2026 papers on the official site. Open the paper, solve it, check the key, then mark it here. Marks are self-reported. 2019 and 2020 are not on the official page, only in its bulk archive.</p></div>';
+
+  var sug = G.suggest(paper, gs, C.keyNum(state.today), 3);
+  h += '<div class="sec"><h2>Suggested concepts</h2><p>Weakest subjects first</p></div><div class="panel">';
+  h += sug.length ? sug.map(function (x) {
+    return '<div class="pyq"><div class="l"><b>' + esc(x.topic) + '</b><span class="s">' + esc(x.subject) + '</span></div><button type="button" class="mk" data-act="topic" data-p="' + paper + '" data-k="' + x.key + '">Covered</button></div>';
+  }).join("") : '<p class="note" style="margin:0">Every topic in this syllabus is marked covered.</p>';
+  h += "</div>";
+
+  var total = 0, cov = 0;
+  G.SYLLABUS_DATA[paper].forEach(function (s) { s.topics.forEach(function (t, j) { total++; if (gs[s.id + ":" + j]) cov++; }); });
+  h += '<div class="sec"><h2>Syllabus coverage</h2><p class="num">' + cov + " of " + total + " topics</p></div><div class=\"panel\" style=\"padding:6px 14px\">";
+  h += G.SYLLABUS_DATA[paper].map(function (s) {
+    var n = 0; s.topics.forEach(function (t, j) { if (gs[s.id + ":" + j]) n++; });
+    var key = paper + "-" + s.id;
+    return '<details class="subj" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + '><summary><span>' + esc(s.name) + '</span><span class="num">' + n + "/" + s.topics.length + '</span></summary><div class="topics">' +
+      s.topics.map(function (t, j) { var on = gs[s.id + ":" + j]; return '<button type="button" class="chip tp' + (on ? " ok" : "") + '" data-act="topic" data-p="' + paper + '" data-k="' + s.id + ":" + j + '" aria-pressed="' + !!on + '">' + esc(t) + "</button>"; }).join("") + "</div></details>";
+  }).join("");
+  h += "</div>";
+  h += '<p class="note" style="text-align:center;margin-top:16px">Subjects and topics follow the official GATE 2027 ' + paper.toUpperCase() + ' syllabus. <a class="lnk" href="' + G.SYLLABUS[paper] + '" target="_blank" rel="noopener">Syllabus PDF</a> · <a class="lnk" href="' + G.DOWNLOADS + '" target="_blank" rel="noopener">All papers and keys</a></p>';
+  return h;
+}
+
 /* ---- sheets ---- */
 function dialHTML(frac, big, sm, done) {
   var R = 54, CIRC = 2 * Math.PI * R;
@@ -450,6 +503,12 @@ function sheetBody(h) {
     return dialHTML(Math.min(1, secs / target), fmtClock(secs), "of " + g + " min", done) +
       '<div class="btnrow"><button type="button" class="btn" data-act="timer-toggle" data-id="' + esc(h.id) + '">' + (running ? "Pause" : (secs > 0 ? "Resume" : "Start session")) + "</button></div>" +
       '<p class="note">' + (done ? "Done for today. You can keep going, extra time is kept." : "The practice counts the moment the timer reaches " + g + " min. Pausing saves the time so far.") + "</p>" + factsHTML(h);
+  }
+  if (h.kind === "pyq") {
+    var pn = C.progressOf(h, d);
+    return dialHTML(Math.min(1, pn / g), pn, "of " + g + " questions", done) +
+      '<div class="btnrow"><button type="button" class="btn" data-act="goto-gate">Open today\'s PYQs</button></div>' +
+      '<p class="note">Solve 10 CS and 10 EC questions from the GATE tab. Each one you mark solved there counts here.</p>' + factsHTML(h);
   }
   if (h.kind === "count") {
     var n = C.progressOf(h, d);
@@ -493,7 +552,7 @@ function renderAll(keepFocus) {
   $("bar-title").textContent = TAB_TITLES[state.tab];
   var typing = document.activeElement && /^(INPUT|SELECT)$/.test(document.activeElement.tagName);
   if (!(typing && keepFocus && state.tab === "settings")) {
-    $("screen").innerHTML = state.tab === "today" ? todayHTML() : (state.tab === "progress" ? progressHTML() : settingsHTML());
+    $("screen").innerHTML = state.tab === "today" ? todayHTML() : (state.tab === "gate" ? gateHTML() : (state.tab === "progress" ? progressHTML() : settingsHTML()));
   }
   if (state.sheet && !(cube.running)) renderSheet();
   Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (b) { var on = b.getAttribute("data-tab") === state.tab; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
@@ -507,6 +566,9 @@ function ready() {
     });
     state.settings.duoAdded = true; persistSettings();
   }
+  state.habits.forEach(function (h) { // earlier versions tracked PYQs with a plain counter
+    if (h.id === "solve-gate-pyqs" && h.kind === "count") { h.kind = "pyq"; h.unit = "questions"; persistHabit(h); }
+  });
   state.ready = true; renderAll(); resumeThings();
 }
 
@@ -578,6 +640,14 @@ document.addEventListener("click", function (e) {
   else if (act === "archive" && h) { h.archivedFrom = C.shift(state.today, 1); persistHabit(h); toast(h.name + " archives tomorrow"); renderAll(); }
   else if (act === "restore" && h) { delete h.archivedFrom; persistHabit(h); renderAll(); }
   else if (act === "add") addPractice();
+  else if (act === "gate-paper") { state.gateTab = b.getAttribute("data-p"); renderAll(); }
+  else if (act === "goto-gate") { closeSheet(); state.tab = "gate"; renderAll(); window.scrollTo(0, 0); }
+  else if (act === "topic") {
+    var gp = b.getAttribute("data-p"), gk = b.getAttribute("data-k"), gs = state.settings.gate || (state.settings.gate = { cs: {}, ec: {} });
+    gs[gp] = gs[gp] || {}; if (gs[gp][gk]) delete gs[gp][gk]; else gs[gp][gk] = true;
+    persistSettings(); renderAll();
+  }
+  else if (act === "pyq-done" || act === "pyq-right") pyqMark(b.getAttribute("data-p"), id, act === "pyq-right");
   else if (act === "install" && installEvt) { installEvt.prompt(); installEvt = null; }
   else if (act === "add-time" && h) {
     var tv = ($("rt-" + id) || {}).value || "";
@@ -597,6 +667,7 @@ document.addEventListener("change", function (e) {
   h.pending = { goal: v, from: C.shift(state.today, 1) }; persistHabit(h); toast("New target starts tomorrow"); renderAll();
 });
 document.addEventListener("keydown", function (e) { if (e.key === "Escape" && state.sheet) closeSheet(); });
+document.addEventListener("toggle", function (e) { var k = e.target && e.target.getAttribute && e.target.getAttribute("data-sub"); if (k) state.openSub[k] = e.target.open; }, true);
 function addPractice() {
   var name = ($("new-name").value || "").trim(), kind = $("new-kind").value, goal = Math.max(1, Math.min(999, Math.round(+$("new-goal").value || 30)));
   if (!name) { toast("Give the practice a name"); return; }
@@ -616,6 +687,7 @@ function noteLine(h) {
   var g = C.effectiveGoal(h, state.today);
   if (h.kind === "lichess") return "Win 2 bullet, 1 blitz, 1 rapid and 1 classical (rated)";
   if (h.kind === "duolingo") return "Earn XP in " + LANG_NAME[h.lang] + " on Duolingo";
+  if (h.kind === "pyq") return "Solve today's GATE PYQs";
   if (h.kind === "timer") return "Start your " + g + " min timer";
   if (h.kind === "cube") return "Time " + g + " solves";
   return "Log " + g + " " + (h.unit || "items");

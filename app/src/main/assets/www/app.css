@@ -201,3 +201,23 @@ button.chip{border:0;cursor:pointer}
 @keyframes fade{from{opacity:0}}
 @keyframes pop{50%{transform:scale(1.18)}}
 .pop{animation:pop .35s}
+
+/* GATE tab */
+.seg{display:flex;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:4px;margin-bottom:6px}
+.seg button{flex:1;border:0;border-radius:11px;background:none;padding:10px;font-family:var(--display);font-weight:900;font-size:22px;letter-spacing:.06em;color:var(--muted)}
+.seg button.on{background:var(--flame);color:#fff}
+.pyq{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.pyq:first-child{border-top:0;padding-top:0}
+.pyq .l{flex:1;min-width:0}.pyq .l b{display:block;overflow-wrap:anywhere}.pyq .s{color:var(--muted);font-size:12.5px}
+.lnk{color:var(--great);font-size:13px;font-weight:700;text-decoration:underline;padding:6px 2px}
+.mk{border:1px solid var(--line);background:var(--raised);border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;color:var(--muted)}
+.mk.on{background:var(--flame);border-color:var(--flame);color:#fff}
+.mk.good{background:var(--ok);border-color:var(--ok);color:#fff}
+.mk:disabled{opacity:.4;cursor:default}
+details.subj{border-top:1px solid var(--line)}
+details.subj:first-child{border-top:0}
+details.subj summary{display:flex;justify-content:space-between;gap:10px;padding:12px 0;cursor:pointer;font-weight:700;list-style:none}
+details.subj summary::-webkit-details-marker{display:none}
+.topics{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 12px}
+.chip.tp{padding:6px 10px;font-size:12.5px;text-align:left;font-weight:500}
+@media (max-width:420px){.pyq{flex-wrap:wrap}.pyq .l{flex-basis:100%}}
