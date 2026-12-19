@@ -14,7 +14,7 @@
 
   var SYLLABUS_DATA = {
     cs: [
-      S("m", "Engineering Mathematics", ["Discrete Mathematics", "Linear Algebra", "Calculus", "Probability and Statistics"]),
+      S("m", "Engineering Mathematics", ["Propositional and first-order logic", "Sets, relations, functions, partial orders and lattices", "Monoids and groups", "Graphs: connectivity, matching, colouring", "Combinatorics: counting, recurrence relations, generating functions", "Matrices, determinants, systems of linear equations", "Eigenvalues, eigenvectors, LU decomposition", "Limits, continuity and differentiability", "Maxima and minima, mean value theorem", "Integration", "Random variables and distributions: uniform, normal, exponential, Poisson, binomial", "Mean, median, mode and standard deviation", "Conditional probability and Bayes theorem"]),
       S("dl", "Digital Logic", ["Boolean algebra and minimization", "Karnaugh map and tabular method", "Combinational circuit design", "Sequential circuit design", "Number representation and arithmetic"]),
       S("co", "Computer Organization and Architecture", ["Instruction set and addressing modes", "ALU design", "Control unit: hardwired and microprogrammed", "Memory interfacing and hierarchy", "Cache memory mapping", "I/O interface: interrupt and DMA", "Instruction pipelining", "Pipeline hazards"]),
       S("pd", "Programming and Data Structures", ["Programming in C", "Recursion", "Arrays", "Stacks and queues", "Linked lists", "Trees", "Binary search trees", "Binary heaps", "Graphs"]),
