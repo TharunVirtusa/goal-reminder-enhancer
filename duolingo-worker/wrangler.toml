@@ -1,0 +1,14 @@
+name = "streak-duolingo"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[kv_namespaces]]
+binding = "KV"
+id = "PASTE_YOUR_KV_NAMESPACE_ID_HERE"
+
+[vars]
+DUO_USER = "your-duolingo-username"
+TZ_OFFSET_HOURS = "4"

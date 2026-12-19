@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Skill Reminder</title>
+<meta name="claude:search" content="A strict daily streak app in the style of Duolingo or Snapchat streaks. Practices such as GATE preparation, flute, juggling, reading, archery, cooking and gym are completed with timers or counters, a Rubik's cube timer logs solves, and Lichess practice is verified through the Lichess API (2 bullet, 1 blitz, 1 rapid and 1 classical win). The whole day is rated Good, Great, Best or Outstanding. Installable mobile app with a bottom tab bar.">
+<meta name="theme-color" content="#0c1016">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Streaks">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="shell">
+  <header class="appbar">
+    <div class="titles">
+      <p class="eyebrow" id="bar-date">&nbsp;</p>
+      <h1 id="bar-title">Today</h1>
+    </div>
+    <div class="chain" id="chain" title="Consecutive days rated Good or better"></div>
+  </header>
+  <main id="screen" aria-live="polite"><p class="loading">Loading your streaks…</p></main>
+</div>
+
+<nav class="tabs" aria-label="Sections">
+  <button type="button" class="tab on" data-tab="today" aria-current="page">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c.6 3.600-1.400 5.300-3 7.200C7.300 11.600 6 13.200 6 15.600 6 19 8.700 21.500 12 21.500s6-2.500 6-5.900c0-2.500-1.200-4.200-2.300-5.500-.3 1.500-1.100 2.500-2 2.800.7-4.200 0-8.300-1.100-10.400z"/></svg>
+    <span>Today</span>
+  </button>
+  <button type="button" class="tab" data-tab="progress">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11h4v9zm6 0V4h4v16zm6 0v-6h4v6z"/></svg>
+    <span>Progress</span>
+  </button>
+  <button type="button" class="tab" data-tab="settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9.100a3 3 0 0 1 5.800 0H20v2h-1.100a3 3 0 0 1-5.800 0H4zm0 8h1.100a3 3 0 0 1 5.800 0H20v2h-9.100a3 3 0 0 1-5.800 0H4z"/></svg>
+    <span>Settings</span>
+  </button>
+</nav>
+
+<div id="sheet-root"></div>
+<div id="fx" aria-hidden="true"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

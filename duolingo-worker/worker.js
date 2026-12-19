@@ -1,0 +1,80 @@
+// Duolingo day checker for Streak board (Cloudflare Worker).
+// Duolingo has no official API and no per-day history. Every 15 minutes this reads your public
+// profile, adds up XP per language (Korean, Spanish, Chinese only) and records today's date for any
+// language whose XP went up since the last look. Chess, Math, Music and other courses are ignored.
+
+const LANGS = ["ko", "es", "zh"];
+
+const json = (o, status = 200) =>
+  new Response(JSON.stringify(o), {
+    status,
+    headers: { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "no-store" }
+  });
+
+export function todayKey(env, now = Date.now()) {
+  const off = Number(env.TZ_OFFSET_HOURS || 4); // Dubai is UTC+4
+  return new Date(now + off * 3600e3).toISOString().slice(0, 10);
+}
+
+export async function snapshot(env, now = Date.now()) {
+  const user = String(env.DUO_USER || "").trim();
+  if (!user) throw new Error("DUO_USER is not set on the Worker");
+  const key = user.toLowerCase();
+  const r = await fetch(
+    "https://www.duolingo.com/2017-06-30/users?username=" + encodeURIComponent(user) + "&fields=courses,streak",
+    { headers: { "user-agent": "Mozilla/5.0 (compatible; StreakBoard/1.0)", accept: "application/json" } }
+  );
+  if (!r.ok) throw new Error("Duolingo answered " + r.status);
+  const data = await r.json();
+  const u = data.users && data.users[0];
+  if (!u) throw new Error("No Duolingo user named " + user);
+
+  const xp = {};
+  LANGS.forEach((l) => (xp[l] = 0));
+  for (const c of u.courses || []) {
+    if (LANGS.includes(c.learningLanguage)) xp[c.learningLanguage] += Number(c.xp) || 0;
+  }
+
+  const prev = await env.KV.get("xp:" + key, "json");
+  const days = (await env.KV.get("days:" + key, "json")) || {};
+  const meta = (await env.KV.get("meta:" + key, "json")) || { since: todayKey(env, now) };
+  const t = todayKey(env, now);
+  if (prev) {
+    for (const l of LANGS) {
+      if (xp[l] > (prev[l] || 0)) {
+        days[l] = days[l] || [];
+        if (!days[l].includes(t)) days[l].push(t);
+      }
+    }
+  }
+  for (const l of LANGS) if (days[l] && days[l].length > 400) days[l] = days[l].slice(-400);
+  meta.at = now;
+  await env.KV.put("xp:" + key, JSON.stringify(xp));
+  await env.KV.put("days:" + key, JSON.stringify(days));
+  await env.KV.put("meta:" + key, JSON.stringify(meta));
+  return { days, since: meta.since };
+}
+
+export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(snapshot(env).catch(() => {}));
+  },
+  async fetch(req, env) {
+    if (req.method === "OPTIONS") return json({});
+    const url = new URL(req.url);
+    if (url.pathname !== "/api/days") return json({ ok: true, name: "streak-duolingo" });
+    const asked = (url.searchParams.get("user") || "").toLowerCase();
+    if (asked && asked !== String(env.DUO_USER || "").toLowerCase()) return json({ error: "This checker only serves one Duolingo account." }, 403);
+    const key = String(env.DUO_USER || "").toLowerCase();
+    try {
+      const meta = await env.KV.get("meta:" + key, "json");
+      if (!meta || Date.now() - (meta.at || 0) > 3 * 60e3) {
+        const s = await snapshot(env);
+        return json(s);
+      }
+      return json({ days: (await env.KV.get("days:" + key, "json")) || {}, since: meta.since });
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+};

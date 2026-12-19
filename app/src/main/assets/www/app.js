@@ -1,0 +1,680 @@
+(function () {
+"use strict";
+var C = self.Core;
+var NATIVE = self.StreakNative || null; // present only inside the Android app
+if (NATIVE) { try { document.documentElement.setAttribute("data-theme", NATIVE.isDark() ? "dark" : "light"); } catch (e) {} }
+var REMINDER_DEFAULTS = {
+  "play-on-lichess": ["07:30", "09:30", "11:30"], "research": ["10:30"], "rubik-s-cube-practice": ["12:30"],
+  "gate-cs-preparation": ["14:00", "16:30"], "gate-ec-preparation": ["14:00", "16:30"], "solve-gate-pyqs": ["15:30"],
+  "create-youtube-content": ["16:00"], "archery": ["16:45"], "flute-practice": ["17:00"], "juggling": ["17:30"],
+  "read-a-book": ["18:00"], "cooking": ["19:00"], "gym": ["19:30"]
+};
+
+/* ================= constants ================= */
+var DEFAULTS = [
+  { name: "GATE CS preparation", kind: "timer", goal: 90 },
+  { name: "GATE EC preparation", kind: "timer", goal: 90 },
+  { name: "Solve GATE PYQs", kind: "count", goal: 20, unit: "questions" },
+  { name: "Research", kind: "timer", goal: 60 },
+  { name: "Play on Lichess", kind: "lichess", goal: 0 },
+  { name: "Flute practice", kind: "timer", goal: 20 },
+  { name: "Rubik's cube practice", kind: "cube", goal: 10, unit: "solves" },
+  { name: "Juggling", kind: "timer", goal: 15 },
+  { name: "Read a book", kind: "timer", goal: 30 },
+  { name: "Create YouTube content", kind: "timer", goal: 60 },
+  { name: "Archery", kind: "timer", goal: 45 },
+  { name: "Cooking", kind: "timer", goal: 30 },
+  { name: "Gym", kind: "timer", goal: 45 }
+];
+var DUO_PRACTICES = [
+  { name: "Korean on Duolingo", kind: "duolingo", goal: 0, lang: "ko" },
+  { name: "Spanish on Duolingo", kind: "duolingo", goal: 0, lang: "es" },
+  { name: "Chinese on Duolingo", kind: "duolingo", goal: 0, lang: "zh" }
+];
+var LANG_NAME = { ko: "Korean", es: "Spanish", zh: "Chinese" };
+var FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.600 1.800c.5 3.400-1.300 5-2.900 6.900-1.600 1.900-3.300 3.700-3.300 6.500 0 3.600 2.700 6.300 5.600 6.300s5.600-2.700 5.600-6.300c0-2.400-1.100-4-2.200-5.300-.3 1.500-1.100 2.400-2 2.700.7-4 .1-8-.8-10.800z"/></svg>';
+var INFO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>';
+var LI_LABEL = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical" };
+var TAB_TITLES = { today: "Today", progress: "Progress", settings: "Settings" };
+
+/* ================= state ================= */
+var state = {
+  habits: [], days: {}, settings: { lichess: "", timer: null, welcomed: false },
+  ready: false, mode: "loading", tab: "today", today: C.dayKey(new Date()),
+  sheet: null, lich: { busy: false, msg: "", err: "", at: 0 }, duo: { busy: false, msg: "", err: "", at: 0, since: "" }
+};
+var cube = { running: false, armed: false, start: 0, raf: 0 };
+var wake = null, installEvt = null;
+
+/* ================= helpers ================= */
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function clean(o) { return JSON.parse(JSON.stringify(o)); }
+function noop() {}
+function find(id) { return state.habits.filter(function (h) { return h.id === id; })[0]; }
+function activeHabits() { return state.habits.filter(function (h) { return C.activeOn(h, state.today); }).sort(function (a, b) { return (a.order || 0) - (b.order || 0); }); }
+function hue(name) { var n = 0; for (var i = 0; i < name.length; i++) n = (n * 31 + name.charCodeAt(i)) % 360; return n; }
+function mono(name) { var w = name.replace(/[^A-Za-z0-9 ]/g, "").split(/\s+/).filter(Boolean); return ((w[0] || "?")[0] + (w[1] ? w[1][0] : "")).toUpperCase(); }
+function vibe(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+function fmtClock(sec) { sec = Math.max(0, Math.floor(sec)); var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return (h ? h + ":" + C.pad(m) : m) + ":" + C.pad(s); }
+function fmtMs(ms) { var s = ms / 1000; return s >= 60 ? Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60).toFixed(2) : s.toFixed(2); }
+function plural(n, a, b) { return n + " " + (n === 1 ? a : b); }
+function dayOf(k) { return state.days[k] || null; }
+function today() { return dayOf(state.today); }
+function toast(msg) {
+  var t = $("toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove("on"); }, 2600);
+}
+function burst() {
+  var fx = $("fx"), cols = ["#ff5a1f", "#2563d9", "#14b89f", "#f2bf3b", "#a98bff"], h = "";
+  for (var i = 0; i < 30; i++) {
+    var a = Math.random() * Math.PI * 2, d = 120 + Math.random() * 190;
+    h += '<i style="--c:' + cols[i % 5] + ";--x:" + Math.round(Math.cos(a) * d) + "px;--y:" + Math.round(Math.sin(a) * d + 120) + "px;--r:" + Math.round(Math.random() * 720) + 'deg"></i>';
+  }
+  fx.innerHTML = h; setTimeout(function () { fx.innerHTML = ""; }, 1500);
+}
+
+/* ================= storage ================= */
+var Store = { mode: "local", habitsCol: null, daysCol: null, metaCol: null };
+var LS = "streakboard.v2";
+function saveLocal() { try { localStorage.setItem(LS, JSON.stringify({ habits: state.habits, days: state.days, settings: state.settings })); } catch (e) {} }
+function loadLocal() {
+  try {
+    var r = JSON.parse(localStorage.getItem(LS) || "null");
+    if (r && r.habits) { state.habits = r.habits; state.days = r.days || {}; state.settings = Object.assign(state.settings, r.settings || {}); return true; }
+  } catch (e) {}
+  return false;
+}
+function dbSet(ref, obj) { try { var p = ref.set(clean(obj)); if (p && p.catch) p.catch(noop); } catch (e) {} }
+function persistHabit(h) { if (Store.mode === "db") { var o = clean(h); delete o.id; dbSet(Store.habitsCol.doc(h.id), o); } else saveLocal(); }
+function persistDay(k) { if (Store.mode === "db") dbSet(Store.daysCol.doc(k), state.days[k]); else saveLocal(); }
+function persistSettings() { if (Store.mode === "db") dbSet(Store.metaCol.doc("settings"), state.settings); else saveLocal(); }
+function seedHabits() {
+  state.habits = DEFAULTS.concat(DUO_PRACTICES).map(function (d, i) { return { id: C.slug(d.name), name: d.name, kind: d.kind, goal: d.goal, unit: d.unit || "", lang: d.lang || "", active: true, order: i }; });
+  state.settings.duoAdded = true;
+}
+function startLocal() {
+  Store.mode = "local"; state.mode = "local";
+  if (!loadLocal()) { seedHabits(); saveLocal(); }
+  ready();
+}
+function startDb() {
+  var done = false, timer = setTimeout(fallback, 10000);
+  function fallback() { if (!done) { done = true; clearTimeout(timer); startLocal(); } }
+  if (!self.claude || !self.claude.use) { fallback(); return; }
+  Promise.all([self.claude.use("db"), self.claude.use("user")]).then(function (r) {
+    var db = r[0], user = r[1];
+    if (!db || !user) { fallback(); return; }
+    return user.id().then(function (uid) {
+      if (done) return;
+      var base = "data/users/" + uid, gotH = false, gotD = false, gotM = false, seeded = false;
+      Store.habitsCol = db.collection(base); Store.daysCol = db.collection(base + "/lists/days"); Store.metaCol = db.collection(base + "/lists/meta");
+      function check() {
+        if (gotH && gotD && gotM && !done) { done = true; clearTimeout(timer); Store.mode = "db"; state.mode = "db"; ready(); }
+        else if (done && state.ready) renderAll(true);
+      }
+      Store.habitsCol.onSnapshot(function (snap) {
+        if (done && Store.mode !== "db") return;
+        state.habits = snap.docs.map(function (d) { var v = d.data(); v.id = d.id; return v; });
+        if (!snap.metadata.fromCache && !snap.docs.length && !seeded) {
+          seeded = true; seedHabits(); state.habits.forEach(persistHabitDb);
+        }
+        gotH = true; check();
+      }, fallback);
+      Store.daysCol.onSnapshot(function (snap) {
+        if (done && Store.mode !== "db") return;
+        var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); }); state.days = m; gotD = true; check();
+      }, fallback);
+      Store.metaCol.onSnapshot(function (snap) {
+        if (done && Store.mode !== "db") return;
+        snap.docs.forEach(function (d) { if (d.id === "settings") state.settings = Object.assign({ lichess: "", timer: null, welcomed: false }, d.data()); });
+        gotM = true; check();
+      }, fallback);
+    });
+  }).catch(fallback);
+}
+function persistHabitDb(h) { var o = clean(h); delete o.id; dbSet(Store.habitsCol.doc(h.id), o); }
+
+/* ================= day writes ================= */
+function getDay(k) {
+  var d = state.days[k] || (state.days[k] = { progress: {}, goals: {}, logs: {}, total: 0 });
+  d.progress = d.progress || {}; d.goals = d.goals || {}; d.logs = d.logs || {};
+  return d;
+}
+function commitDay(k) {
+  var d = getDay(k);
+  d.total = state.habits.filter(function (h) { return C.activeOn(h, k); }).length;
+  d.updated = Date.now();
+  persistDay(k);
+}
+function lockGoal(h, d, k) { if (d.goals[h.id] == null) d.goals[h.id] = C.effectiveGoal(h, k); }
+function snap() {
+  var s = C.dayStats(state, state.today), d = today();
+  return { tier: C.tierIndex(s.total ? s.done / s.total : 0), done: activeHabits().filter(function (h) { return C.isDone(h, d, state.today); }).map(function (h) { return h.id; }) };
+}
+function celebrate(before) {
+  var a = snap(), fresh = a.done.filter(function (id) { return before.done.indexOf(id) < 0; });
+  if (fresh.length) {
+    var h = find(fresh[0]); vibe([25, 40, 25]);
+    toast(h.name + " done · " + C.habitStreak(state, h).n + "-day streak");
+  }
+  if (a.tier > before.tier) { burst(); vibe([40, 60, 40, 60, 90]); toast("Today is rated " + C.TIERS[a.tier].name); }
+}
+
+/* ---- timers ---- */
+function runTimer() { var t = state.settings.timer; return t && t.startedAt ? t : null; }
+function liveSecs(h) {
+  var t = runTimer(), k = t && t.id === h.id ? t.key : state.today, base = C.progressOf(h, dayOf(k));
+  return base + (t && t.id === h.id ? Math.floor((Date.now() - t.startedAt) / 1000) : 0);
+}
+function startTimer(h) {
+  if (runTimer()) pauseTimer(true);
+  var d = getDay(state.today); lockGoal(h, d, state.today); commitDay(state.today);
+  state.settings.timer = { id: h.id, key: state.today, startedAt: Date.now() };
+  persistSettings(); keepAwake(true); vibe(15); renderAll();
+}
+function pauseTimer(silent) {
+  var t = runTimer(); if (!t) return;
+  var before = snap(), d = getDay(t.key);
+  d.progress[t.id] = (d.progress[t.id] || 0) + Math.floor((Date.now() - t.startedAt) / 1000);
+  state.settings.timer = null; commitDay(t.key); persistSettings(); keepAwake(false);
+  if (!silent) { celebrate(before); renderAll(); }
+}
+function keepAwake(on) {
+  try {
+    if (on && navigator.wakeLock) navigator.wakeLock.request("screen").then(function (l) { wake = l; }).catch(noop);
+    else if (!on && wake) { wake.release(); wake = null; }
+  } catch (e) {}
+}
+
+/* ---- counters and cube ---- */
+function bump(h, delta) {
+  var before = snap(), d = getDay(state.today); lockGoal(h, d, state.today);
+  d.progress[h.id] = Math.max(0, (d.progress[h.id] || 0) + delta);
+  commitDay(state.today); vibe(10); celebrate(before); renderAll();
+}
+function recordSolve(h, ms) {
+  var before = snap(), d = getDay(state.today); lockGoal(h, d, state.today);
+  var arr = d.logs[h.id] = d.logs[h.id] || []; arr.push(Math.round(ms));
+  d.progress[h.id] = arr.length; commitDay(state.today); celebrate(before);
+}
+function undoSolve(h) {
+  var d = getDay(state.today), arr = d.logs[h.id] || [];
+  if (!arr.length) return; arr.pop(); d.progress[h.id] = arr.length; commitDay(state.today); renderAll();
+}
+function cubeTimes(h) { var d = today(); return (d && d.logs && d.logs[h.id]) || []; }
+
+/* ================= Lichess verification ================= */
+function LiErr(code, msg) { var e = new Error(msg || code); e.code = code; return e; }
+function fetchGames(user, sinceMs, untilMs) {
+  var url = "https://lichess.org/api/games/user/" + encodeURIComponent(user) + "?since=" + sinceMs + "&until=" + untilMs +
+    "&rated=true&perfType=bullet,blitz,rapid,classical&moves=false&tags=false&clocks=false&evals=false&opening=false&max=5000&sort=dateAsc";
+  return fetch(url, { headers: { Accept: "application/x-ndjson" } }).then(function (r) {
+    if (r.status === 404) throw LiErr("notfound");
+    if (r.status === 429) throw LiErr("ratelimit");
+    if (!r.ok) throw LiErr("http", "Lichess answered " + r.status);
+    return r.text();
+  }).then(function (txt) {
+    return txt.split("\n").filter(Boolean).map(function (l) { return JSON.parse(l); });
+  });
+}
+function liMessage(e) {
+  if (e && e.code === "notfound") return "No Lichess account found with that name.";
+  if (e && e.code === "ratelimit") return "Lichess asked for a short break. Try again in a minute.";
+  if (e && e.code === "http") return e.message + ". Try again shortly.";
+  if (state.mode === "db") return "This preview page is not allowed to contact Lichess, so nothing can be verified here. Open the installed app to verify.";
+  return "Could not reach Lichess. Check your connection and try again.";
+}
+function verifyLichess(backfill) {
+  var u = state.settings.lichess;
+  if (!u || state.lich.busy) return Promise.resolve();
+  var before = snap(), span = backfill ? 90 : 7, from = C.shift(state.today, -(span - 1));
+  state.lich.busy = true; state.lich.err = ""; state.lich.msg = ""; renderAll();
+  return fetchGames(u, C.dayBounds(from).since, Date.now() + 60000).then(function (games) {
+    for (var i = 0; i < span; i++) {
+      var k = C.shift(state.today, -i), t = C.tallyLichess(games, u, k), old = state.days[k] && state.days[k].lichess;
+      t.checkedAt = Date.now();
+      if (t.ids.length || old) {
+        var same = old && ["bullet", "blitz", "rapid", "classical"].every(function (s) { return old[s] === t[s]; }) && (old.ids || []).join() === t.ids.join();
+        getDay(k).lichess = t;
+        if (!same) commitDay(k);
+      }
+    }
+    state.lich.at = Date.now(); state.lich.msg = "Checked with Lichess just now.";
+    celebrate(before);
+  }).catch(function (e) { state.lich.err = liMessage(e); if (e && e.code === "notfound" && backfill) { state.settings.lichess = ""; persistSettings(); } })
+    .then(function () { state.lich.busy = false; renderAll(); });
+}
+
+/* ================= rendering ================= */
+function chainHTML() {
+  var o = C.overallStreak(state), cls = o.doneToday ? "lit" : (o.n > 0 ? "risk" : "");
+  var c = $("chain"); c.className = "chain " + cls;
+  c.innerHTML = FLAME + '<div><b class="num">' + o.n + "</b><small>day chain</small></div>";
+}
+function heroHTML() {
+  var s = C.dayStats(state, state.today), r = s.total ? s.done / s.total : 0, ti = C.tierIndex(r), t = C.TIERS[ti];
+  var R = 52, CIRC = 2 * Math.PI * R, ticks = "";
+  [0.4, 0.7, 0.9].forEach(function (m) {
+    var a = m * 2 * Math.PI; // the whole svg is rotated -90deg, so 0 rad is already the top
+    ticks += '<line class="tick" x1="' + (64 + 45 * Math.cos(a)).toFixed(1) + '" y1="' + (64 + 45 * Math.sin(a)).toFixed(1) + '" x2="' + (64 + 59 * Math.cos(a)).toFixed(1) + '" y2="' + (64 + 59 * Math.sin(a)).toFixed(1) + '"/>';
+  });
+  var steps = "";
+  for (var i = 1; i < C.TIERS.length; i++) steps += '<i class="' + (ti >= i ? "on " + C.TIERS[i].k : "") + '"></i>';
+  var hint = "";
+  if (!s.total) hint = "Add a practice in Settings to start.";
+  else if (ti < C.TIERS.length - 1) {
+    var nx = C.TIERS[ti + 1], need = Math.ceil(s.total * nx.min - 1e-9) - s.done;
+    hint = "<b>" + plural(need, "more practice", "more practices") + "</b> for " + nx.name + ".";
+  } else hint = "<b>Every practice done.</b> The chain is safe for today.";
+  return '<section class="hero" aria-label="Today\'s rating">' +
+    '<div class="ring"><svg viewBox="0 0 128 128" aria-hidden="true"><circle class="track" cx="64" cy="64" r="' + R + '"/>' +
+    '<circle class="fill ' + t.k + '" cx="64" cy="64" r="' + R + '" stroke-dasharray="' + CIRC.toFixed(1) + '" stroke-dashoffset="' + (CIRC * (1 - r)).toFixed(1) + '"/>' + ticks + "</svg>" +
+    '<div class="pct num">' + Math.round(r * 100) + "<small>PERCENT</small></div></div>" +
+    '<div><p class="eyebrow">Today\'s rating</p><p class="word t-' + t.k + '">' + t.name + "</p>" +
+    '<p class="meta num"><b>' + s.done + "</b> of <b>" + s.total + "</b> practices done</p>" +
+    '<div class="steps" aria-hidden="true">' + steps + '</div><p class="meta" style="margin-top:8px">' + hint + "</p></div></section>";
+}
+function riskHTML() {
+  var d = today(), n = 0;
+  activeHabits().forEach(function (h) { if (!C.isDone(h, d, state.today)) { var st = C.habitStreak(state, h); if (st.n > 0 && !st.doneToday) n++; } });
+  if (!n) return "";
+  var m = Math.max(0, Math.floor((new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() + 1) - new Date()) / 60000));
+  return '<div class="callout" role="status">' + FLAME + "<div>" + plural(n, "streak is", "streaks are") + " at risk. <b>" + Math.floor(m / 60) + "h " + C.pad(m % 60) + "m</b> left today.</div></div>";
+}
+function welcomeHTML() {
+  if (state.settings.welcomed) return "";
+  return '<div class="callout info">' + INFO + "<div><b>Streaks here are earned, not ticked.</b><ul><li>Timed practices count only when the timer reaches its target.</li><li>Lichess counts only after the Lichess servers confirm your wins.</li><li>Goal and archive changes start tomorrow.</li></ul></div><button type=\"button\" data-act=\"welcomed\">Got it</button></div>";
+}
+function reqText(h, d) {
+  var k = state.today;
+  if (h.kind === "duolingo") return (state.settings.duo && state.settings.duo.url) ? "Earn XP in " + LANG_NAME[h.lang] + " today" : "Connect Duolingo in Settings to start";
+  if (h.kind === "lichess") return state.settings.lichess ? "Win 2 bullet · 1 blitz · 1 rapid · 1 classical" : "Connect your Lichess account to start";
+  var g = C.goalOf(h, d, k);
+  if (h.kind === "timer") return fmtClock(Math.min(liveSecs(h), g * 60)) + " of " + g + " min";
+  return C.progressOf(h, d) + " of " + g + " " + (h.unit || "done");
+}
+function cardHTML(h) {
+  var d = today(), k = state.today, done = C.isDone(h, d, k), st = C.habitStreak(state, h);
+  var running = runTimer() && runTimer().id === h.id;
+  var cls = done ? "lit" : (st.n > 0 && !st.doneToday ? "risk" : "");
+  var frac = h.kind === "timer" ? Math.min(1, liveSecs(h) / (C.goalOf(h, d, k) * 60 || 1)) : C.fractionOf(h, d, k);
+  var chips = "";
+  if (h.kind === "lichess" && state.settings.lichess) {
+    var l = d && d.lichess || C.emptyLichess();
+    chips = '<span class="chips">' + ["bullet", "blitz", "rapid", "classical"].map(function (s) {
+      var need = C.LICHESS_RULE[s], got = l[s] || 0;
+      return '<b class="chip' + (got >= need ? " ok" : "") + '">' + LI_LABEL[s] + " " + Math.min(got, need) + "/" + need + "</b>";
+    }).join("") + "</span>";
+  }
+  return '<button type="button" class="card' + (done ? " done" : "") + (running ? " running" : "") + '" data-open="' + esc(h.id) + '">' +
+    '<span class="mono" style="--h:' + hue(h.name) + '" aria-hidden="true">' + esc(mono(h.name)) + "</span>" +
+    '<span><span class="name">' + esc(h.name) + '</span><span class="req num" data-req="' + esc(h.id) + '" style="display:block">' + esc(running ? "Running · " + reqText(h, d) : reqText(h, d)) + "</span>" +
+    (chips || '<span class="meter"><i data-meter="' + esc(h.id) + '" style="width:' + Math.round(frac * 100) + '%"></i></span>') + "</span>" +
+    '<span class="flame ' + cls + '">' + FLAME + '<b class="num">' + st.n + "</b><small>" + (cls === "risk" ? "at risk" : (st.n === 1 ? "day" : "days")) + "</small></span></button>";
+}
+function todayHTML() {
+  var d = today(), act = activeHabits();
+  var todo = act.filter(function (h) { return !C.isDone(h, d, state.today); }), dn = act.filter(function (h) { return C.isDone(h, d, state.today); });
+  var h = welcomeHTML() + heroHTML() + riskHTML();
+  if (!act.length) return h + '<div class="empty" style="margin-top:20px">No practices yet. Add one in Settings.</div>';
+  if (todo.length) h += '<div class="sec"><h2>To do</h2><p>' + todo.length + ' left</p></div><div class="cards">' + todo.map(cardHTML).join("") + "</div>";
+  if (dn.length) h += '<div class="sec"><h2>Completed</h2><p>' + dn.length + ' done</p></div><div class="cards">' + dn.map(cardHTML).join("") + "</div>";
+  return h;
+}
+function progressHTML() {
+  var o = C.overallStreak(state), h = "";
+  h += '<div class="tiles"><div class="tile"><b class="num">' + o.n + "</b><small>Current chain</small></div><div class=\"tile\"><b class=\"num\">" + C.overallBest(state) + "</b><small>Longest chain</small></div><div class=\"tile\"><b class=\"num\">" + C.goodDays(state) + "</b><small>Good+ days</small></div></div>";
+  var best = Math.max(C.overallBest(state), o.n);
+  h += '<div class="sec"><h2>Chain badges</h2><p>Days rated Good or better in a row</p></div><div class="badges">' +
+    C.MILESTONES.slice(0, 7).map(function (m) { return '<div class="badge' + (best >= m ? " got" : "") + '"><b>' + m + "</b><small>days</small></div>"; }).join("") + "</div>";
+  var weeks = 16, td = C.keyToDate(state.today), dow = (td.getDay() + 6) % 7, start = C.shift(state.today, -(dow + 7 * (weeks - 1))), cells = "";
+  for (var i = 0; i < weeks * 7; i++) {
+    var k = C.shift(start, i);
+    if (C.keyNum(k) > C.keyNum(state.today)) { cells += '<i class="fut"></i>'; continue; }
+    var s = C.dayStats(state, k), t = s.done > 0 ? C.tierOf(s.done / s.total) : null;
+    cells += '<i class="' + (t ? "g-" + t.k : "") + (k === state.today ? " now" : "") + '" title="' + k + (t ? " · " + t.name : "") + '"></i>';
+  }
+  h += '<div class="sec"><h2>Last 16 weeks</h2><p>Colour is the day\'s rating</p></div><div class="panel"><div class="heat" role="img" aria-label="Daily ratings for the last 16 weeks">' + cells + "</div>" +
+    '<div class="legend"><span><i style="background:var(--warm);opacity:.55"></i>Warming up</span><span><i style="background:var(--good)"></i>Good</span><span><i style="background:var(--great)"></i>Great</span><span><i style="background:var(--best)"></i>Best</span><span><i style="background:var(--outstanding)"></i>Outstanding</span></div></div>';
+  var rows = activeHabits().map(function (p) { return { h: p, st: C.habitStreak(state, p) }; }).sort(function (a, b) { return b.st.n - a.st.n; });
+  h += languagesHTML();
+  h += '<div class="sec"><h2>By practice</h2><p>Longest streaks first</p></div><div class="panel"><div class="lb">' + rows.map(function (r) {
+    var bars = ""; for (var i = 13; i >= 0; i--) { var k = C.shift(state.today, -i); bars += '<i class="' + (C.isDone(r.h, dayOf(k), k) ? "on" : "") + '"></i>'; }
+    return '<div class="lb-row"><span class="n">' + esc(r.h.name) + '</span><span class="f num">' + FLAME + r.st.n + '</span><span class="s num">Best ' + C.habitBest(state, r.h) + " · " + C.habitTotal(state, r.h) + ' days total</span></div><div class="bars" style="margin:-4px 0 6px" aria-hidden="true">' + bars + "</div>";
+  }).join("") + "</div></div>";
+  return h;
+}
+function settingsHTML() {
+  var u = state.settings.lichess, hasLi = state.habits.some(function (h) { return h.kind === "lichess"; });
+  var h = '<div class="sec" style="margin-top:6px"><h2>Lichess</h2><p>' + (u ? "Connected" : "Not connected") + "</p></div><div class=\"group\"><div class=\"field\"><label for=\"set-user\">Lichess username</label><div class=\"inline\"><input id=\"set-user\" type=\"text\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" maxlength=\"30\" placeholder=\"your Lichess name\" value=\"" + esc(u) + "\"><button class=\"btn small\" type=\"button\" data-act=\"save-user\">Save and verify</button></div></div>" +
+    '<p class="help">Only <b>rated</b> standard-chess <b>wins</b> count. Your last 90 days are read from Lichess when you connect, and re-checked every time you open the app.</p></div>';
+  h += '<div class="sec"><h2>Practices</h2><p>Changes start tomorrow</p></div><div class="group">' + state.habits.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0); }).map(function (p) {
+    var arch = p.archivedFrom && p.archivedFrom <= state.today, goalNow = C.effectiveGoal(p, state.today);
+    var pending = p.pending && p.pending.from > state.today ? " · changes to " + p.pending.goal + (p.kind === "timer" ? " min" : "") + " tomorrow" : "";
+    var sub = p.kind === "lichess" ? "Verified by Lichess" : p.kind === "duolingo" ? "Verified by Duolingo XP" : (p.kind === "timer" ? "Timer, " + goalNow + " min" : (p.kind === "cube" ? "Cube timer, " + goalNow + " solves" : "Counter, " + goalNow + " " + (p.unit || "items"))) + pending;
+    if (p.archivedFrom && p.archivedFrom > state.today) sub += " · archives tomorrow";
+    return '<div class="row' + (arch ? " dim" : "") + '"><div class="l"><b>' + esc(p.name) + "</b><small>" + esc(sub) + '</small></div><div class="inline" style="width:auto;align-items:center">' +
+      (p.kind !== "lichess" && p.kind !== "duolingo" && !arch ? '<input class="goal num" id="goal-' + esc(p.id) + '" type="number" inputmode="numeric" min="1" max="999" value="' + goalNow + '" aria-label="Target for ' + esc(p.name) + '" data-goal="' + esc(p.id) + '">' : "") +
+      '<button class="btn sec2 small" type="button" data-act="' + (p.archivedFrom ? "restore" : "archive") + '" data-id="' + esc(p.id) + '">' + (p.archivedFrom ? "Restore" : "Archive") + "</button></div></div>";
+  }).join("") + "</div>";
+  h += '<div class="sec"><h2>Add a practice</h2></div><div class="group"><div class="field"><label for="new-name">Name</label><input id="new-name" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Calligraphy"></div>' +
+    '<div class="field" style="padding-top:0"><label for="new-kind">How it is completed</label><select id="new-kind"><option value="timer">Timer (minutes)</option><option value="count">Counter (items)</option><option value="cube">Cube timer (solves)</option>' + (hasLi ? "" : '<option value="lichess">Lichess wins (verified)</option>') + '</select></div>' +
+    '<div class="field" style="padding-top:0"><label for="new-goal">Target (minutes or items)</label><input id="new-goal" type="number" inputmode="numeric" min="1" max="999" value="30"></div>' +
+    '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="add">Add practice</button></div></div>';
+  h += duoSettingsHTML();
+  h += remindersHTML();
+  h += '<div class="sec"><h2>Rules</h2></div><div class="group"><p class="help" style="padding-top:14px">A streak is a run of consecutive days a practice was completed. Streaks are calculated from completed timers, counters and Lichess results, and there is no button that sets one. Miss a day and that practice restarts at zero. The day\'s rating is the share of practices completed: <b>Good</b> from 40%, <b>Great</b> from 70%, <b>Best</b> from 90%, <b>Outstanding</b> at 100%. The flame at the top counts days rated Good or better.</p></div>';
+  h += '<div class="sec"><h2>This device</h2></div><div class="group"><p class="help" style="padding-top:14px">' + (state.mode === "db" ? "Preview mode: progress is saved privately to your Claude account. Lichess checks are unavailable in this mode." : "Progress is saved on this device. Add the app to your home screen from the browser menu so it opens like any other app.") + "</p>" +
+    (installEvt ? '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="install">Install app</button></div>' : "") + "</div>";
+  return h;
+}
+
+function habitCal(h, weeks) {
+  var td = C.keyToDate(state.today), dow = (td.getDay() + 6) % 7, start = C.shift(state.today, -(dow + 7 * (weeks - 1))), cells = "";
+  for (var i = 0; i < weeks * 7; i++) {
+    var k = C.shift(start, i);
+    if (C.keyNum(k) > C.keyNum(state.today)) { cells += '<i class="fut"></i>'; continue; }
+    cells += '<i class="' + (C.isDone(h, dayOf(k), k) ? "g-on" : "") + (k === state.today ? " now" : "") + '" title="' + k + '"></i>';
+  }
+  return '<div class="heat" role="img" aria-label="Days practised, last ' + weeks + ' weeks">' + cells + "</div>";
+}
+function languagesHTML() {
+  var langs = activeHabits().filter(function (h) { return h.kind === "duolingo"; });
+  if (!langs.length) return "";
+  return '<div class="sec"><h2>Languages</h2><p>One calendar each, verified by Duolingo</p></div>' + langs.map(function (h) {
+    var st = C.habitStreak(state, h);
+    return '<div class="panel" style="margin-bottom:8px"><div class="lb-row" style="border:0;padding:0 0 10px"><span class="n">' + esc(LANG_NAME[h.lang] || h.name) + '</span><span class="f num">' + FLAME + st.n + '</span><span class="s num">Best ' + C.habitBest(state, h) + " · " + C.habitTotal(state, h) + " days total</span></div>" + habitCal(h, 12) + "</div>";
+  }).join("");
+}
+function duoSettingsHTML() {
+  var c = state.settings.duo || {};
+  return '<div class="sec"><h2>Duolingo</h2><p>' + (c.url ? "Connected" : "Not connected") + '</p></div><div class="group"><div class="field"><label for="duo-user">Duolingo username</label><input id="duo-user" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" placeholder="your Duolingo username" value="' + esc(c.user || "") + '"></div>' +
+    '<div class="field" style="padding-top:0"><label for="duo-url">Your Duolingo checker address</label><input id="duo-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://streak-duolingo.yourname.workers.dev" value="' + esc(c.url || "") + '"></div>' +
+    '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="save-duo">Save and verify</button></div>' +
+    '<p class="help">Duolingo has no official API. A small free checker (the Cloudflare Worker in the package) reads your public profile and notices which language gained XP each day. Chess and other courses are ignored. History starts the day you set it up.</p></div>';
+}
+function duoMessage(e) {
+  if (e && e.duo) return e.message;
+  if (state.mode === "db") return "This preview page is not allowed to contact your checker, so nothing can be verified here. Open the installed app.";
+  return "Could not reach your Duolingo checker. Check the address and your connection.";
+}
+function verifyDuolingo() {
+  var cfg = state.settings.duo;
+  if (!cfg || !cfg.url || !cfg.user || state.duo.busy) return Promise.resolve();
+  var before = snap(); state.duo.busy = true; state.duo.err = ""; state.duo.msg = ""; renderAll();
+  var url = cfg.url.replace(/\/+$/, "") + "/api/days?user=" + encodeURIComponent(cfg.user);
+  return fetch(url).then(function (r) {
+    if (r.ok) return r.json();
+    return r.json().catch(function () { return {}; }).then(function (j) { var e = new Error(j.error || ("Your checker answered " + r.status)); e.duo = true; throw e; });
+  }).then(function (data) {
+    Object.keys(LANG_NAME).forEach(function (lang) {
+      var dates = (data.days && data.days[lang]) || [], set = {};
+      dates.forEach(function (k) { set[k] = 1; });
+      for (var i = 0; i < 14; i++) { // the last two weeks are rewritten from the checker every time
+        var k = C.shift(state.today, -i), d0 = state.days[k], had = !!(d0 && d0.duo && d0.duo[lang]);
+        if (set[k] && !had) { var d1 = getDay(k); d1.duo = d1.duo || {}; d1.duo[lang] = true; commitDay(k); }
+        else if (!set[k] && had) { delete d0.duo[lang]; commitDay(k); }
+      }
+      dates.forEach(function (k) {
+        if (C.keyNum(k) < C.keyNum(state.today) - 13 && !(state.days[k] && state.days[k].duo && state.days[k].duo[lang])) { var d2 = getDay(k); d2.duo = d2.duo || {}; d2.duo[lang] = true; commitDay(k); }
+      });
+    });
+    state.duo.at = Date.now(); state.duo.since = data.since || ""; state.duo.msg = "Checked with Duolingo just now.";
+    celebrate(before);
+  }).catch(function (e) { state.duo.err = duoMessage(e); }).then(function () { state.duo.busy = false; renderAll(); });
+}
+
+/* ---- sheets ---- */
+function dialHTML(frac, big, sm, done) {
+  var R = 54, CIRC = 2 * Math.PI * R;
+  return '<div class="dial' + (done ? " done" : "") + '"><svg viewBox="0 0 128 128" aria-hidden="true"><circle class="track" cx="64" cy="64" r="' + R + '"/><circle class="fill" id="dial-arc" cx="64" cy="64" r="' + R + '" stroke-dasharray="' + CIRC.toFixed(1) + '" stroke-dashoffset="' + (CIRC * (1 - frac)).toFixed(1) + '"/></svg><div class="mid"><div class="big num" id="dial-big">' + big + '</div><div class="sm" id="dial-sm">' + sm + "</div></div></div>";
+}
+function factsHTML(h) {
+  var st = C.habitStreak(state, h);
+  return '<div class="facts"><div class="fact"><b class="num">' + st.n + "</b><small>Streak</small></div><div class=\"fact\"><b class=\"num\">" + C.habitBest(state, h) + "</b><small>Best</small></div><div class=\"fact\"><b class=\"num\">" + C.habitTotal(state, h) + "</b><small>Days total</small></div></div>";
+}
+function sheetBody(h) {
+  var d = today(), k = state.today, done = C.isDone(h, d, k), g = C.goalOf(h, d, k);
+  if (h.kind === "duolingo") {
+    var du = state.duo, cfgd = state.settings.duo || {}, ln = LANG_NAME[h.lang];
+    var dmsg = du.busy ? "Checking with Duolingo…" : (du.err || du.msg || (done ? "Verified: you earned XP in " + ln + " today." : "No XP in " + ln + " yet today."));
+    return '<div class="status ' + (du.err ? "err" : (done ? "ok" : "")) + '" style="margin-top:16px">' + esc(dmsg) + "</div>" +
+      (cfgd.url ? '<div class="btnrow"><button type="button" class="btn" data-act="verify-duo"' + (du.busy ? " disabled" : "") + ">" + (du.busy ? "Checking…" : "Verify now") + "</button></div>"
+        : '<p class="note">Connect Duolingo in Settings first.</p>') +
+      '<div class="sec" style="margin:18px 0 8px"><h2 style="font-size:18px">Last 12 weeks</h2><p>' + (du.since ? "Tracking since " + esc(du.since) : "") + "</p></div><div class=\"panel\">" + habitCal(h, 12) + "</div>" +
+      '<p class="note">Counts only XP earned in the ' + ln + " course. Chess, Math, Music and your other languages never count." + "</p>" + factsHTML(h);
+  }
+  if (h.kind === "timer") {
+    var t = runTimer(), running = t && t.id === h.id, secs = liveSecs(h), target = g * 60;
+    return dialHTML(Math.min(1, secs / target), fmtClock(secs), "of " + g + " min", done) +
+      '<div class="btnrow"><button type="button" class="btn" data-act="timer-toggle" data-id="' + esc(h.id) + '">' + (running ? "Pause" : (secs > 0 ? "Resume" : "Start session")) + "</button></div>" +
+      '<p class="note">' + (done ? "Done for today. You can keep going, extra time is kept." : "The practice counts the moment the timer reaches " + g + " min. Pausing saves the time so far.") + "</p>" + factsHTML(h);
+  }
+  if (h.kind === "count") {
+    var n = C.progressOf(h, d);
+    return dialHTML(Math.min(1, n / g), n, "of " + g + " " + (h.unit || "done"), done) +
+      '<div class="counter"><button type="button" class="btn sec2" data-act="bump" data-id="' + esc(h.id) + '" data-n="-1" aria-label="Remove one">−1</button><button type="button" class="btn" data-act="bump" data-id="' + esc(h.id) + '" data-n="1">+1</button><button type="button" class="btn sec2" data-act="bump" data-id="' + esc(h.id) + '" data-n="5">+5</button></div>' +
+      '<p class="note">Log each ' + esc((h.unit || "item").replace(/s$/, "")) + " as you finish it. The practice counts at " + g + ".</p>" + factsHTML(h);
+  }
+  if (h.kind === "cube") {
+    var tm = cubeTimes(h), best = tm.length ? Math.min.apply(null, tm) : null, ao5 = C.aoN(tm, 5);
+    return '<div class="pad' + (cube.running ? " run" : "") + '" id="cube-pad" role="button" tabindex="0" aria-label="Cube timer. Press to start, press again to stop."><div><div class="big num" id="cube-time">' + (cube.running ? "0.00" : (tm.length ? fmtMs(tm[tm.length - 1]) : "0.00")) + '</div><div class="sm">' + (cube.running ? "Tap anywhere on this pad to stop" : "Tap to start, tap again to stop") + "</div></div></div>" +
+      '<div class="chips" style="margin-top:12px"><b class="chip">Solves ' + tm.length + "/" + g + '</b><b class="chip">Best ' + (best ? fmtMs(best) : "–") + '</b><b class="chip">ao5 ' + (ao5 ? fmtMs(ao5) : "–") + "</b></div>" +
+      '<div class="solves">' + tm.slice(-12).map(function (x) { return '<b class="chip">' + fmtMs(x) + "</b>"; }).join("") + "</div>" +
+      '<div class="btnrow"><button type="button" class="btn sec2" data-act="undo-solve" data-id="' + esc(h.id) + '"' + (tm.length ? "" : " disabled") + ">Remove last solve</button></div>" +
+      '<p class="note">Each timed solve is logged. The practice counts at ' + g + " solves." + "</p>" + factsHTML(h);
+  }
+  /* lichess */
+  var l = d && d.lichess || C.emptyLichess(), li = state.lich, u = state.settings.lichess;
+  var rows = ["bullet", "blitz", "rapid", "classical"].map(function (s) {
+    var need = C.LICHESS_RULE[s], got = l[s] || 0;
+    return '<div class="rule"><span>' + LI_LABEL[s] + '</span><span class="meter"><i style="width:' + Math.min(100, got / need * 100) + '%;background:' + (got >= need ? "var(--ok)" : "var(--great)") + '"></i></span><b>' + Math.min(got, need) + "/" + need + "</b></div>";
+  }).join("");
+  var h2 = "";
+  if (!u) h2 += '<div class="field"><label for="li-user">Your Lichess username</label><div class="inline"><input id="li-user" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="30" placeholder="your Lichess name"><button class="btn small" type="button" data-act="save-user-sheet">Connect</button></div></div>';
+  else h2 += rows + '<div class="status ' + (li.err ? "err" : (done ? "ok" : "")) + '" id="li-status">' + esc(li.busy ? "Checking with Lichess…" : (li.err || li.msg || (done ? "Verified by Lichess." : "Waiting for wins on Lichess for " + u + "."))) + "</div>" +
+    '<div class="btnrow"><button type="button" class="btn" data-act="verify"' + (li.busy ? " disabled" : "") + ">" + (li.busy ? "Checking…" : "Verify now") + "</button></div>";
+  return h2 + '<p class="note">Counts only after Lichess confirms: ' + "2 bullet, 1 blitz, 1 rapid and 1 classical <b>rated</b> win today. Losses, casual games and variants do not count. The app also re-checks automatically." + "</p>" + factsHTML(h);
+}
+function sheetHTML() {
+  var h = find(state.sheet); if (!h) return "";
+  var st = C.habitStreak(state, h), done = C.isDone(h, today(), state.today);
+  return '<div class="scrim" data-act="close"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="' + esc(h.name) + '"><div class="grab"></div>' +
+    '<div class="sh-head"><span class="mono" style="--h:' + hue(h.name) + '" aria-hidden="true">' + esc(mono(h.name)) + "</span><h2>" + esc(h.name) + '</h2><button type="button" class="x" data-act="close" aria-label="Close">×</button></div>' +
+    '<p class="sh-sub">' + (done ? "Completed today · " : "") + st.n + "-day streak</p>" + sheetBody(h) + "</div>";
+}
+function renderSheet() { $("sheet-root").innerHTML = state.sheet ? sheetHTML() : ""; bindCube(); }
+
+function renderAll(keepFocus) {
+  if (!state.ready) return;
+  chainHTML();
+  $("bar-date").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  $("bar-title").textContent = TAB_TITLES[state.tab];
+  var typing = document.activeElement && /^(INPUT|SELECT)$/.test(document.activeElement.tagName);
+  if (!(typing && keepFocus && state.tab === "settings")) {
+    $("screen").innerHTML = state.tab === "today" ? todayHTML() : (state.tab === "progress" ? progressHTML() : settingsHTML());
+  }
+  if (state.sheet && !(cube.running)) renderSheet();
+  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (b) { var on = b.getAttribute("data-tab") === state.tab; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  pushNative();
+}
+function ready() {
+  if (!state.settings.duoAdded && !state.habits.some(function (h) { return h.kind === "duolingo"; })) {
+    DUO_PRACTICES.forEach(function (d) {
+      var h = { id: C.slug(d.name), name: d.name, kind: d.kind, goal: 0, unit: "", lang: d.lang, active: true, order: state.habits.length };
+      state.habits.push(h); persistHabit(h);
+    });
+    state.settings.duoAdded = true; persistSettings();
+  }
+  state.ready = true; renderAll(); resumeThings();
+}
+
+/* ---- live updates without rebuilding the DOM ---- */
+function tick() {
+  var k = dayKeyNow();
+  if (k !== state.today) { if (runTimer()) pauseTimer(true); state.today = k; renderAll(); return; }
+  var t = runTimer(); if (!t) return;
+  var h = find(t.id); if (!h) return;
+  var secs = liveSecs(h), g = C.goalOf(h, dayOf(t.key), t.key), target = g * 60;
+  if (secs >= target) { pauseTimer(); toast(h.name + " target reached"); return; }
+  var req = document.querySelector('[data-req="' + t.id + '"]'); if (req) req.textContent = "Running · " + fmtClock(secs) + " of " + g + " min";
+  var m = document.querySelector('[data-meter="' + t.id + '"]'); if (m) m.style.width = Math.round(secs / target * 100) + "%";
+  if (state.sheet === t.id) {
+    var big = $("dial-big"), arc = $("dial-arc");
+    if (big) big.textContent = fmtClock(secs);
+    if (arc) arc.setAttribute("stroke-dashoffset", (2 * Math.PI * 54 * (1 - secs / target)).toFixed(1));
+  }
+}
+function dayKeyNow() { return C.dayKey(new Date()); }
+
+/* ---- cube pad ---- */
+function bindCube() {
+  var pad = $("cube-pad"); if (!pad) return;
+  var h = find(state.sheet);
+  function loop() { var el = $("cube-time"); if (el && cube.running) { el.textContent = fmtMs(performance.now() - cube.start); cube.raf = requestAnimationFrame(loop); } }
+  function stop() {
+    cube.running = false; cancelAnimationFrame(cube.raf);
+    recordSolve(h, performance.now() - cube.start); vibe(30); renderAll();
+  }
+  pad.addEventListener("pointerdown", function (e) { e.preventDefault(); if (cube.running) stop(); else { cube.armed = true; pad.classList.add("run"); } });
+  pad.addEventListener("pointerup", function () {
+    if (cube.armed && !cube.running) { cube.armed = false; cube.running = true; cube.start = performance.now(); vibe(10); var sm = pad.querySelector(".sm"); if (sm) sm.textContent = "Tap anywhere on this pad to stop"; loop(); }
+  });
+  pad.addEventListener("keydown", function (e) { if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (cube.running) stop(); else { cube.running = true; cube.start = performance.now(); pad.classList.add("run"); loop(); } } });
+}
+
+/* ================= events ================= */
+function openSheet(id) { state.sheet = id; renderSheet(); var x = document.querySelector(".sheet .x"); if (x) x.focus(); }
+function closeSheet() {
+  if (cube.running) { cube.running = false; cancelAnimationFrame(cube.raf); toast("Solve discarded"); }
+  cube.armed = false; state.sheet = null; renderSheet(); renderAll();
+}
+document.addEventListener("click", function (e) {
+  var tab = e.target.closest("[data-tab]");
+  if (tab) { state.tab = tab.getAttribute("data-tab"); renderAll(); window.scrollTo(0, 0); return; }
+  var open = e.target.closest("[data-open]");
+  if (open) { openSheet(open.getAttribute("data-open")); return; }
+  var b = e.target.closest("[data-act]"); if (!b) return;
+  var act = b.getAttribute("data-act"), id = b.getAttribute("data-id"), h = id ? find(id) : null;
+  if (act === "close") closeSheet();
+  else if (act === "timer-toggle" && h) { var t = runTimer(); if (t && t.id === id) pauseTimer(); else startTimer(h); }
+  else if (act === "bump" && h) bump(h, +b.getAttribute("data-n"));
+  else if (act === "undo-solve" && h) undoSolve(h);
+  else if (act === "verify") verifyLichess(false);
+  else if (act === "verify-duo") verifyDuolingo();
+  else if (act === "save-duo") {
+    var du = ($("duo-user").value || "").trim(), ur = ($("duo-url").value || "").trim();
+    if (!du) { toast("Enter your Duolingo username"); return; }
+    if (!/^https:\/\/[^\s]+$/.test(ur)) { toast("The checker address must start with https://"); return; }
+    state.settings.duo = { user: du, url: ur }; persistSettings(); verifyDuolingo();
+  }
+  else if (act === "welcomed") { state.settings.welcomed = true; persistSettings(); renderAll(); }
+  else if (act === "save-user" || act === "save-user-sheet") {
+    var v = ($(act === "save-user" ? "set-user" : "li-user").value || "").trim();
+    if (!/^[A-Za-z0-9_-]{2,30}$/.test(v)) { toast("Enter your Lichess username"); return; }
+    state.settings.lichess = v; persistSettings(); state.lich.err = ""; verifyLichess(true);
+  }
+  else if (act === "archive" && h) { h.archivedFrom = C.shift(state.today, 1); persistHabit(h); toast(h.name + " archives tomorrow"); renderAll(); }
+  else if (act === "restore" && h) { delete h.archivedFrom; persistHabit(h); renderAll(); }
+  else if (act === "add") addPractice();
+  else if (act === "install" && installEvt) { installEvt.prompt(); installEvt = null; }
+  else if (act === "add-time" && h) {
+    var tv = ($("rt-" + id) || {}).value || "";
+    if (!/^\d\d:\d\d$/.test(tv)) { toast("Pick a time first"); return; }
+    var list = timesFor(h).slice(); if (list.indexOf(tv) < 0) list.push(tv);
+    setTimes(h, list.sort()); renderAll();
+  }
+  else if (act === "rm-time" && h) { setTimes(h, timesFor(h).filter(function (x) { return x !== b.getAttribute("data-t"); })); renderAll(); }
+  else if (act === "allow-notify" && NATIVE) { NATIVE.requestPermission(); setTimeout(function () { renderAll(); }, 1500); }
+  else if (act === "test-notify" && NATIVE) { NATIVE.test(); toast("Test notification sent"); }
+});
+document.addEventListener("change", function (e) {
+  if (e.target.id === "summary-time") { state.settings.summaryAt = /^\d\d:\d\d$/.test(e.target.value) ? e.target.value : ""; persistSettings(); pushNative(true); toast(state.settings.summaryAt ? "Daily check set for " + state.settings.summaryAt : "Daily check turned off"); return; }
+  var g = e.target.getAttribute && e.target.getAttribute("data-goal"); if (!g) return;
+  var h = find(g), v = Math.max(1, Math.min(999, Math.round(+e.target.value || 0)));
+  if (!h || !v) return;
+  h.pending = { goal: v, from: C.shift(state.today, 1) }; persistHabit(h); toast("New target starts tomorrow"); renderAll();
+});
+document.addEventListener("keydown", function (e) { if (e.key === "Escape" && state.sheet) closeSheet(); });
+function addPractice() {
+  var name = ($("new-name").value || "").trim(), kind = $("new-kind").value, goal = Math.max(1, Math.min(999, Math.round(+$("new-goal").value || 30)));
+  if (!name) { toast("Give the practice a name"); return; }
+  var id = C.slug(name), n = 2; while (find(id)) id = C.slug(name) + "-" + (n++);
+  var h = { id: id, name: name, kind: kind, goal: kind === "lichess" ? 0 : goal, unit: kind === "cube" ? "solves" : (kind === "count" ? "items" : ""), active: true, order: state.habits.length };
+  state.habits.push(h); persistHabit(h); toast(name + " added"); renderAll();
+}
+window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); installEvt = e; if (state.tab === "settings") renderAll(); });
+document.addEventListener("visibilitychange", function () { if (!document.hidden) { tick(); autoVerify(); } });
+
+/* ================= reminders (delivered by the Android app) ================= */
+function remMap() { return state.settings.reminders || (state.settings.reminders = {}); }
+function timesFor(h) { var m = state.settings.reminders; return (m && m[h.id] !== undefined) ? m[h.id] : (REMINDER_DEFAULTS[h.id] || []); }
+function setTimes(h, list) { remMap()[h.id] = list; persistSettings(); pushNative(true); }
+function summaryAt() { return state.settings.summaryAt === undefined ? "22:00" : state.settings.summaryAt; }
+function noteLine(h) {
+  var g = C.effectiveGoal(h, state.today);
+  if (h.kind === "lichess") return "Win 2 bullet, 1 blitz, 1 rapid and 1 classical (rated)";
+  if (h.kind === "duolingo") return "Earn XP in " + LANG_NAME[h.lang] + " on Duolingo";
+  if (h.kind === "timer") return "Start your " + g + " min timer";
+  if (h.kind === "cube") return "Time " + g + " solves";
+  return "Log " + g + " " + (h.unit || "items");
+}
+var pushT = 0;
+function pushNative(now) {
+  if (!NATIVE || !state.ready) return;
+  clearTimeout(pushT);
+  pushT = setTimeout(function () {
+    try {
+      var d = today(), act = activeHabits();
+      NATIVE.setSchedule(JSON.stringify({
+        summary: summaryAt(),
+        all: act.map(function (h) { return { id: h.id, name: h.name, kind: h.kind }; }),
+        items: act.map(function (h) { return { id: h.id, name: h.name, kind: h.kind, line: noteLine(h), times: timesFor(h) }; }).filter(function (i) { return i.times.length; })
+      }));
+      NATIVE.sync(JSON.stringify({
+        today: state.today, lichess: state.settings.lichess || "",
+        done: act.filter(function (h) { return C.isDone(h, d, state.today); }).map(function (h) { return h.id; })
+      }));
+    } catch (e) {}
+  }, now ? 0 : 300);
+}
+function remindersHTML() {
+  if (!NATIVE) return ""; // the web version has no notifications
+  var on = NATIVE ? NATIVE.canNotify() : false;
+  var h = '<div class="sec"><h2>Reminders</h2><p>' + (NATIVE ? (on ? "Notifications on" : "Notifications off") : "Android app only") + "</p></div>";
+  if (!NATIVE) return h + '<div class="group"><p class="help" style="padding-top:14px">Reminder notifications are sent by the Android app. A reminder is skipped when that practice is already done, and Lichess is checked in the background first.</p></div>';
+  h += '<div class="group">';
+  if (!on) h += '<div class="field"><button class="btn" type="button" data-act="allow-notify">Allow notifications</button></div>';
+  h += '<p class="help" style="padding-top:12px">Each time below sends a reminder <b>only if that practice is not done yet</b>. Chess reminders stop by themselves once Lichess confirms your wins.</p>';
+  activeHabits().forEach(function (p) {
+    var chips = timesFor(p).map(function (t) { return '<button type="button" class="chip" data-act="rm-time" data-id="' + esc(p.id) + '" data-t="' + t + '" aria-label="Remove ' + t + '">' + t + " ×</button>"; }).join("") || '<b class="chip">No reminders</b>';
+    h += '<div class="row" style="align-items:flex-start"><div class="l"><b>' + esc(p.name) + '</b><div class="chips">' + chips + '</div></div><div class="inline" style="width:auto"><input type="time" id="rt-' + esc(p.id) + '" aria-label="New reminder time for ' + esc(p.name) + '"><button class="btn sec2 small" type="button" data-act="add-time" data-id="' + esc(p.id) + '">Add</button></div></div>';
+  });
+  h += '<div class="row"><div class="l"><b>Daily streak check</b><small>Lists what is still unfinished. Clear the time to turn it off.</small></div><input type="time" id="summary-time" value="' + esc(summaryAt()) + '" aria-label="Daily streak check time"></div>';
+  h += '<div class="field"><button class="btn sec2" type="button" data-act="test-notify">Send a test notification</button></div></div>';
+  return h;
+}
+
+// Android back button: close the sheet, then go back to Today, then let the app exit.
+self.onNativeBack = function () {
+  if (state.sheet) { closeSheet(); return true; }
+  if (state.tab !== "today") { state.tab = "today"; renderAll(); return true; }
+  return false;
+};
+
+/* ================= boot ================= */
+function autoVerify() {
+  if (state.ready && state.settings.duo && state.settings.duo.url && state.mode !== "db" && !state.duo.busy && Date.now() - state.duo.at > 300000) verifyDuolingo();
+  if (state.ready && state.settings.lichess && state.mode !== "db" && !state.lich.busy && Date.now() - state.lich.at > 120000) verifyLichess(false);
+}
+function resumeThings() {
+  if (runTimer()) keepAwake(true);
+  if (state.settings.lichess && state.mode !== "db") verifyLichess(false);
+  if (state.settings.duo && state.settings.duo.url && state.mode !== "db") verifyDuolingo();
+}
+setInterval(tick, 1000);
+setInterval(autoVerify, 60000);
+if (!NATIVE && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) { try { navigator.serviceWorker.register("sw.js").catch(noop); } catch (e) {} }
+startDb();
+})();
