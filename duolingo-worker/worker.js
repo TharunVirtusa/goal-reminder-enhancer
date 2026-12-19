@@ -21,7 +21,7 @@ export async function snapshot(env, now = Date.now()) {
   if (!user) throw new Error("DUO_USER is not set on the Worker");
   const key = user.toLowerCase();
   const r = await fetch(
-    "https://www.duolingo.com/2017-06-30/users?username=" + encodeURIComponent(user) + "&fields=courses,streak",
+    "https://www.duolingo.com/2017-06-30/users?username=" + encodeURIComponent(user),
     { headers: { "user-agent": "Mozilla/5.0 (compatible; StreakBoard/1.0)", accept: "application/json" } }
   );
   if (!r.ok) throw new Error("Duolingo answered " + r.status);
@@ -39,11 +39,15 @@ export async function snapshot(env, now = Date.now()) {
   const days = (await env.KV.get("days:" + key, "json")) || {};
   const meta = (await env.KV.get("meta:" + key, "json")) || { since: todayKey(env, now) };
   const t = todayKey(env, now);
+  const gained = (await env.KV.get("gain:" + key, "json")) || {};
   if (prev) {
     for (const l of LANGS) {
-      if (xp[l] > (prev[l] || 0)) {
+      const d = xp[l] - (prev[l] || 0);
+      if (d > 0) {
         days[l] = days[l] || [];
         if (!days[l].includes(t)) days[l].push(t);
+        gained[l] = gained[l] || {};
+        gained[l][t] = (gained[l][t] || 0) + d;
       }
     }
   }
@@ -51,8 +55,9 @@ export async function snapshot(env, now = Date.now()) {
   meta.at = now;
   await env.KV.put("xp:" + key, JSON.stringify(xp));
   await env.KV.put("days:" + key, JSON.stringify(days));
+  await env.KV.put("gain:" + key, JSON.stringify(gained));
   await env.KV.put("meta:" + key, JSON.stringify(meta));
-  return { days, since: meta.since };
+  return { days, xp: gained, since: meta.since };
 }
 
 export default {
@@ -72,7 +77,7 @@ export default {
         const s = await snapshot(env);
         return json(s);
       }
-      return json({ days: (await env.KV.get("days:" + key, "json")) || {}, since: meta.since });
+      return json({ days: (await env.KV.get("days:" + key, "json")) || {}, xp: (await env.KV.get("gain:" + key, "json")) || {}, since: meta.since });
     } catch (e) {
       return json({ error: String(e.message || e) }, 502);
     }
