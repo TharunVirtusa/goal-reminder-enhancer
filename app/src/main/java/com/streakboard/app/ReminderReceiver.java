@@ -62,6 +62,11 @@ public class ReminderReceiver extends BroadcastReceiver {
         if (tips == null || tips.length() == 0) return "";
         long now = System.currentTimeMillis();
         long day = (now + TimeZone.getDefault().getOffset(now)) / 86400000L;
+        long from = it.optLong("aligned", 0);
+        if (from > 0) { // a plan: one entry per day starting on a known day
+            long i = day - from;
+            return i >= 0 && i < tips.length() ? tips.optString((int) i, "") : "";
+        }
         return tips.optString((int) (day % tips.length()), "");
     }
 

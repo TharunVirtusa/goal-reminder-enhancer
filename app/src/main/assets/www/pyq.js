@@ -31,6 +31,21 @@
     return fresh.concat(old).slice(0, 5);
   }
 
+  /* n questions for a test. sub = subject id, or "" for a mix across every subject. Different on every attempt. */
+  function examSet(track, sub, n, seed) {
+    var rand = rng(hash("exam|" + track + "|" + sub + "|" + seed));
+    if (sub) return shuffle(pool(track, sub), rand).slice(0, n);
+    var by = {}, ids = [];
+    pool(track, null).forEach(function (q) { (by[q.u] = by[q.u] || []).push(q); });
+    Object.keys(by).forEach(function (u) { by[u] = shuffle(by[u], rand); });
+    var out = [], i = 0, keys = Object.keys(by).sort();
+    while (out.length < n && keys.some(function (u) { return by[u].length > i; })) {
+      keys.forEach(function (u) { if (out.length < n && by[u][i]) out.push(by[u][i]); });
+      i++;
+    }
+    return shuffle(out, rand);
+  }
+
   function subjects(track) {
     var count = {};
     pool(track, null).forEach(function (q) { count[q.u] = (count[q.u] || 0) + 1; });
@@ -71,7 +86,7 @@
     pool(track, null).forEach(function (q) { if (!seen[q.y]) { seen[q.y] = 1; out.push(q.y); } });
     return out.sort().join(", ");
   }
-  var api = { years: years, BANK: BANK, byId: byId, dailySet: dailySet, subjectSet: subjectSet, subjects: subjects, grade: grade, keyText: keyText, hasAnswer: hasAnswer, SUB_FALLBACK: SUB_FALLBACK };
+  var api = { years: years, examSet: examSet, BANK: BANK, byId: byId, dailySet: dailySet, subjectSet: subjectSet, subjects: subjects, grade: grade, keyText: keyText, hasAnswer: hasAnswer, SUB_FALLBACK: SUB_FALLBACK };
   root.Pyq = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof self !== "undefined" ? self : globalThis);

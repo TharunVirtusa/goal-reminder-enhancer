@@ -13,14 +13,15 @@ import java.net.URLEncoder;
 import java.util.Locale;
 
 /**
- * Reads the public Duolingo profile (users?username=) and adds up XP for Korean, Spanish and Chinese only.
+ * Reads the public Duolingo profile (users?username=) and adds up XP for every language course.
  * Duolingo gives only totals, so a day counts for a language when its total went up since the last look.
  * Chess, Math, Music and every other course are ignored. All data stays on the phone.
  */
 final class DuoCheck {
     private DuoCheck() {}
 
-    static final String[] LANGS = {"ko", "es", "zh"};
+    /** Duolingo lists these as courses too. They are not languages and never count. */
+    private static boolean notALanguage(String code) { return code.isEmpty() || code.equals("chess") || code.equals("math") || code.equals("music"); }
     private static final Object LOCK = new Object();
 
     static void setUser(Context c, String user) {
@@ -74,7 +75,9 @@ final class DuoCheck {
                 if (gain == null) gain = new JSONObject();
                 if (store.optString("since", "").isEmpty()) store.put("since", today);
                 if (prev != null) {
-                    for (String l : LANGS) {
+                    java.util.Iterator<String> it = xp.keys();
+                    while (it.hasNext()) {
+                        String l = it.next();
                         long d = xp.optLong(l) - prev.optLong(l, 0);
                         if (d <= 0) continue;
                         JSONArray a = days.optJSONArray(l);
@@ -122,12 +125,12 @@ final class DuoCheck {
         if (users == null || users.length() == 0) throw new Exception("No Duolingo user named " + user);
         JSONArray courses = users.getJSONObject(0).optJSONArray("courses");
         JSONObject xp = new JSONObject();
-        for (String l : LANGS) xp.put(l, 0L);
         if (courses != null) {
             for (int i = 0; i < courses.length(); i++) {
                 JSONObject co = courses.getJSONObject(i);
                 String lang = co.optString("learningLanguage", "").toLowerCase(Locale.ROOT);
-                for (String l : LANGS) if (l.equals(lang)) xp.put(l, xp.optLong(l) + co.optLong("xp", 0));
+                if (notALanguage(lang)) continue;
+                xp.put(lang, xp.optLong(lang) + co.optLong("xp", 0)); // every language is recorded, so one added later already has a baseline
             }
         }
         return xp;

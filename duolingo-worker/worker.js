@@ -1,9 +1,9 @@
 // Duolingo day checker for Streak board (Cloudflare Worker).
 // Duolingo has no official API and no per-day history. Every 15 minutes this reads your public
-// profile, adds up XP per language (Korean, Spanish, Chinese only) and records today's date for any
+// profile, adds up XP per language and records today's date for any
 // language whose XP went up since the last look. Chess, Math, Music and other courses are ignored.
 
-const LANGS = ["ko", "es", "zh"];
+const NOT_LANGUAGES = ["chess", "math", "music", ""]; // other Duolingo courses never count
 
 const json = (o, status = 200) =>
   new Response(JSON.stringify(o), {
@@ -30,9 +30,10 @@ export async function snapshot(env, now = Date.now()) {
   if (!u) throw new Error("No Duolingo user named " + user);
 
   const xp = {};
-  LANGS.forEach((l) => (xp[l] = 0));
   for (const c of u.courses || []) {
-    if (LANGS.includes(c.learningLanguage)) xp[c.learningLanguage] += Number(c.xp) || 0;
+    const l = String(c.learningLanguage || "").toLowerCase();
+    if (NOT_LANGUAGES.includes(l)) continue;
+    xp[l] = (xp[l] || 0) + (Number(c.xp) || 0);
   }
 
   const prev = await env.KV.get("xp:" + key, "json");
@@ -41,7 +42,7 @@ export async function snapshot(env, now = Date.now()) {
   const t = todayKey(env, now);
   const gained = (await env.KV.get("gain:" + key, "json")) || {};
   if (prev) {
-    for (const l of LANGS) {
+    for (const l of Object.keys(xp)) {
       const d = xp[l] - (prev[l] || 0);
       if (d > 0) {
         days[l] = days[l] || [];
@@ -51,7 +52,7 @@ export async function snapshot(env, now = Date.now()) {
       }
     }
   }
-  for (const l of LANGS) if (days[l] && days[l].length > 400) days[l] = days[l].slice(-400);
+  for (const l of Object.keys(days)) if (days[l].length > 400) days[l] = days[l].slice(-400);
   meta.at = now;
   await env.KV.put("xp:" + key, JSON.stringify(xp));
   await env.KV.put("days:" + key, JSON.stringify(days));

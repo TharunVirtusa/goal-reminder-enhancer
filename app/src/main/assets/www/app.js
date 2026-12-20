@@ -33,6 +33,9 @@ var DUO_PRACTICES = [
   { name: "Chinese on Duolingo", kind: "duolingo", goal: 0, lang: "zh" }
 ];
 var LANG_NAME = { ko: "Korean", es: "Spanish", zh: "Chinese" };
+var LANG_CATALOG = { fr: "French", de: "German", it: "Italian", pt: "Portuguese", ja: "Japanese", hi: "Hindi", ar: "Arabic", ru: "Russian", tr: "Turkish", nl: "Dutch", sv: "Swedish", pl: "Polish", el: "Greek", he: "Hebrew", vi: "Vietnamese", id: "Indonesian", uk: "Ukrainian", cs: "Czech", ro: "Romanian", hu: "Hungarian", da: "Danish", nb: "Norwegian", fi: "Finnish", th: "Thai", ga: "Irish", cy: "Welsh", la: "Latin", sw: "Swahili", en: "English", eo: "Esperanto", gd: "Scottish Gaelic", ca: "Catalan", bn: "Bengali", ta: "Tamil", te: "Telugu" };
+function langName(h) { return LANG_NAME[h.lang] || LANG_CATALOG[h.lang] || String(h.name || h.lang).replace(/ on Duolingo$/, ""); }
+function duoLangs() { var seen = {}, out = []; state.habits.forEach(function (h) { if (h.kind === "duolingo" && h.lang && !seen[h.lang]) { seen[h.lang] = 1; out.push(h.lang); } }); return out; }
 var FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.600 1.800c.5 3.400-1.300 5-2.900 6.900-1.600 1.900-3.300 3.700-3.300 6.500 0 3.600 2.700 6.300 5.600 6.300s5.600-2.700 5.600-6.300c0-2.400-1.100-4-2.200-5.300-.3 1.500-1.100 2.400-2 2.700.7-4 .1-8-.8-10.800z"/></svg>';
 var INFO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>';
 var LI_LABEL = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical" };
@@ -41,7 +44,7 @@ var TAB_TITLES = { today: "Today", gate: "GATE", progress: "Progress", settings:
 /* ================= state ================= */
 var state = {
   habits: [], days: {}, settings: { lichess: "", timer: null, welcomed: false },
-  ready: false, mode: "loading", tab: "today", gateTab: "cs", openSub: {}, pyqDraft: {}, pyqSub: { cs: "", ec: "" }, today: C.dayKey(new Date()),
+  ready: false, mode: "loading", tab: "today", gateTab: "cs", openSub: {}, pyqDraft: {}, cal: {}, exam: null, pyqSub: { cs: "", ec: "" }, today: C.dayKey(new Date()),
   sheet: null, lich: { busy: false, msg: "", err: "", at: 0 }, duo: { busy: false, msg: "", err: "", at: 0, since: "" }
 };
 var cube = { running: false, armed: false, start: 0, raf: 0 };
@@ -163,24 +166,33 @@ function celebrate(before) {
 }
 
 /* ---- timers ---- */
-function runTimer() { var t = state.settings.timer; return t && t.startedAt ? t : null; }
+var MAX_SESSIONS = 2; // at most two timers may run at the same time
+function runTimers() {
+  var a = state.settings.timers;
+  if (!Array.isArray(a)) { var o = state.settings.timer; a = state.settings.timers = (o && o.startedAt) ? [o] : []; delete state.settings.timer; }
+  return a;
+}
+function runTimer(id) { return runTimers().filter(function (t) { return t.id === id; })[0] || null; }
 function liveSecs(h) {
-  var t = runTimer(), k = t && t.id === h.id ? t.key : state.today, base = C.progressOf(h, dayOf(k));
-  return base + (t && t.id === h.id ? Math.floor((Date.now() - t.startedAt) / 1000) : 0);
+  var t = runTimer(h.id), k = t ? t.key : state.today, base = C.progressOf(h, dayOf(k));
+  return base + (t ? Math.floor((Date.now() - t.startedAt) / 1000) : 0);
 }
 function startTimer(h) {
-  if (runTimer()) pauseTimer(true);
+  if (runTimer(h.id)) return;
+  if (runTimers().length >= MAX_SESSIONS) { toast("Two sessions are already running. Pause one first."); return; }
   var d = getDay(state.today); lockGoal(h, d, state.today); commitDay(state.today);
-  state.settings.timer = { id: h.id, key: state.today, startedAt: Date.now() };
+  runTimers().push({ id: h.id, key: state.today, startedAt: Date.now() });
   persistSettings(); keepAwake(true); vibe(15); renderAll();
 }
-function pauseTimer(silent) {
-  var t = runTimer(); if (!t) return;
+function pauseTimer(id, silent) {
+  var t = runTimer(id); if (!t) return;
   var before = snap(), d = getDay(t.key);
   d.progress[t.id] = (d.progress[t.id] || 0) + Math.floor((Date.now() - t.startedAt) / 1000);
-  state.settings.timer = null; commitDay(t.key); persistSettings(); keepAwake(false);
+  state.settings.timers = runTimers().filter(function (x) { return x !== t; });
+  commitDay(t.key); persistSettings(); if (!state.settings.timers.length) keepAwake(false);
   if (!silent) { celebrate(before); renderAll(); }
 }
+function pauseAll(silent) { runTimers().slice().forEach(function (t) { pauseTimer(t.id, silent); }); }
 function keepAwake(on) {
   try {
     if (on && navigator.wakeLock) navigator.wakeLock.request("screen").then(function (l) { wake = l; }).catch(noop);
@@ -202,6 +214,38 @@ function recordSolve(h, ms) {
 function undoSolve(h) {
   var d = getDay(state.today), arr = d.logs[h.id] || [];
   if (!arr.length) return; arr.pop(); d.progress[h.id] = arr.length; commitDay(state.today); renderAll();
+}
+function ideas() { return state.settings.ideas || (state.settings.ideas = []); }
+function innovationHTML(h) {
+  if (h.id !== "research") return "";
+  var list = ideas().slice().reverse().slice(0, 10);
+  return '<div class="sec" style="margin:20px 0 8px"><h2 style="font-size:18px">Innovation log</h2><p>' + ideas().length + ' ideas</p></div><div class="panel">' +
+    '<p class="note" style="margin:0 0 8px">Research here means building something new. After each session write one idea, problem or experiment.</p>' +
+    '<textarea id="idea-text" rows="3" maxlength="500" placeholder="An idea, an open problem, or a test to run" style="width:100%;border:1.5px solid var(--line);background:var(--raised);color:var(--ink);border-radius:12px;padding:10px;font-size:15px"></textarea>' +
+    '<div class="btnrow"><button type="button" class="btn" data-act="idea-save">Save idea</button></div>' +
+    list.map(function (x, i) { return '<div class="idea"><small>' + dayLabel(x.k) + '</small><p>' + esc(x.t) + '</p><button type="button" class="mk" data-act="idea-del" data-i="' + (ideas().length - 1 - i) + '" aria-label="Delete idea">Delete</button></div>'; }).join("") + "</div>";
+}
+function cubeAll(h) {
+  var out = [];
+  Object.keys(state.days).sort().forEach(function (k) { var a = state.days[k] && state.days[k].logs && state.days[k].logs[h.id]; if (a) a.forEach(function (ms) { out.push({ k: k, ms: ms }); }); });
+  return out;
+}
+function bestAo(times, n) { var best = null; for (var i = n; i <= times.length; i++) { var v = C.aoN(times.slice(0, i), n); if (v != null && (best == null || v < best)) best = v; } return best; }
+function cubeExtraHTML(h) {
+  var all = cubeAll(h), ms = all.map(function (x) { return x.ms; });
+  var best = ms.length ? Math.min.apply(null, ms) : null, days = {}; all.forEach(function (x) { days[x.k] = 1; });
+  var cur12 = C.aoN(ms, 12), top = all.slice().sort(function (a, b) { return a.ms - b.ms; }).slice(0, 5);
+  var t = function (v, l) { return '<div class="tile"><b class="num">' + (v == null ? "–" : v) + "</b><small>" + l + "</small></div>"; };
+  var x = '<div class="sec" style="margin:20px 0 8px"><h2 style="font-size:18px">Your best</h2><p>All days</p></div><div class="tiles">' +
+    t(best ? fmtMs(best) : null, "Best single") + t(bestAo(ms, 5) ? fmtMs(bestAo(ms, 5)) : null, "Best ao5") + t(bestAo(ms, 12) ? fmtMs(bestAo(ms, 12)) : null, "Best ao12") +
+    t(cur12 ? fmtMs(cur12) : null, "Latest ao12") + t(ms.length, "Total solves") + t(Object.keys(days).length, "Days practised") + "</div>";
+  if (top.length) x += '<div class="panel" style="margin-top:10px"><div class="eyebrow">Fastest solves</div>' + top.map(function (s, i) { return '<div class="row2"><span>' + (i + 1) + ". " + dayLabel(s.k) + '</span><b class="num">' + fmtMs(s.ms) + "</b></div>"; }).join("") + "</div>";
+  x += '<div class="sec" style="margin:20px 0 8px"><h2 style="font-size:18px">Learn to solve faster</h2><p>Layer by layer, then CFOP</p></div>' + LN.CUBE.map(function (st) {
+    return '<details class="topic" data-sub="cube-' + esc(st.name) + '"' + (state.openSub["cube-" + st.name] ? " open" : "") + '><summary><b>' + esc(st.name) + '</b></summary><p class="note" style="margin:0 0 8px">' + esc(st.note) + "</p>" +
+      st.algs.map(function (a) { return '<div class="alg"><small>' + esc(a[0]) + "</small><code>" + esc(a[1]) + "</code></div>"; }).join("") + "</details>";
+  }).join("") + '<div class="panel" style="margin-top:8px"><div class="eyebrow">Drills</div><ul class="bigq" style="margin-top:6px">' + LN.CUBE_DRILLS.map(function (d) { return "<li>" + esc(d) + "</li>"; }).join("") + "</ul></div>" +
+    '<p class="note">Letters follow standard cube notation: R, U, F, D, M turn a face clockwise, a prime means counter-clockwise, 2 means a half turn, x turns the whole cube.</p>';
+  return x;
 }
 function cubeTimes(h) { var d = today(); return (d && d.logs && d.logs[h.id]) || []; }
 
@@ -289,7 +333,7 @@ function welcomeHTML() {
 }
 function reqText(h, d) {
   var k = state.today;
-  if (h.kind === "duolingo") return (state.settings.duo && state.settings.duo.url) ? "Earn XP in " + LANG_NAME[h.lang] + " today" : "Connect Duolingo in Settings to start";
+  if (h.kind === "duolingo") return (state.settings.duo && state.settings.duo.url) ? "Earn XP in " + langName(h) + " today" : "Connect Duolingo in Settings to start";
   if (h.kind === "lichess") return state.settings.lichess ? "Win 2 bullet · 1 blitz · 1 rapid · 1 classical" : "Connect your Lichess account to start";
   var g = C.goalOf(h, d, k);
   if (h.kind === "timer") return fmtClock(Math.min(liveSecs(h), g * 60)) + " of " + g + " min";
@@ -297,7 +341,7 @@ function reqText(h, d) {
 }
 function cardHTML(h) {
   var d = today(), k = state.today, done = C.isDone(h, d, k), st = C.habitStreak(state, h);
-  var running = runTimer() && runTimer().id === h.id;
+  var running = !!runTimer(h.id);
   var cls = done ? "lit" : (st.n > 0 && !st.doneToday ? "risk" : "");
   var frac = h.kind === "timer" ? Math.min(1, liveSecs(h) / (C.goalOf(h, d, k) * 60 || 1)) : C.fractionOf(h, d, k);
   var chips = "";
@@ -329,14 +373,7 @@ function progressHTML() {
   var best = Math.max(C.overallBest(state), o.n);
   h += '<div class="sec"><h2>Chain badges</h2><p>Days rated Good or better in a row</p></div><div class="badges">' +
     C.MILESTONES.slice(0, 7).map(function (m) { return '<div class="badge' + (best >= m ? " got" : "") + '"><b>' + m + "</b><small>days</small></div>"; }).join("") + "</div>";
-  var weeks = 16, td = C.keyToDate(state.today), dow = (td.getDay() + 6) % 7, start = C.shift(state.today, -(dow + 7 * (weeks - 1))), cells = "";
-  for (var i = 0; i < weeks * 7; i++) {
-    var k = C.shift(start, i);
-    if (C.keyNum(k) > C.keyNum(state.today)) { cells += '<i class="fut"></i>'; continue; }
-    var s = C.dayStats(state, k), t = s.done > 0 ? C.tierOf(s.done / s.total) : null;
-    cells += '<i class="' + (t ? "g-" + t.k : "") + (k === state.today ? " now" : "") + '" title="' + k + (t ? " · " + t.name : "") + '"></i>';
-  }
-  h += '<div class="sec"><h2>Last 16 weeks</h2><p>Colour is the day\'s rating</p></div><div class="panel"><div class="heat" role="img" aria-label="Daily ratings for the last 16 weeks">' + cells + "</div>" +
+  h += '<div class="sec"><h2>Calendar</h2><p>Colour is the day\'s rating</p></div>' + calendarHTML("all").replace(/<\/div>$/, "") +
     '<div class="legend"><span><i style="background:var(--warm);opacity:.55"></i>Warming up</span><span><i style="background:var(--good)"></i>Good</span><span><i style="background:var(--great)"></i>Great</span><span><i style="background:var(--best)"></i>Best</span><span><i style="background:var(--outstanding)"></i>Outstanding</span></div></div>';
   var rows = activeHabits().map(function (p) { return { h: p, st: C.habitStreak(state, p) }; }).sort(function (a, b) { return b.st.n - a.st.n; });
   h += languagesHTML();
@@ -363,7 +400,7 @@ function settingsHTML() {
     '<div class="field" style="padding-top:0"><label for="new-kind">How it is completed</label><select id="new-kind"><option value="timer">Timer (minutes)</option><option value="count">Counter (items)</option><option value="cube">Cube timer (solves)</option>' + (hasLi ? "" : '<option value="lichess">Lichess wins (verified)</option>') + '</select></div>' +
     '<div class="field" style="padding-top:0"><label for="new-goal">Target (minutes or items)</label><input id="new-goal" type="number" inputmode="numeric" min="1" max="999" value="30"></div>' +
     '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="add">Add practice</button></div></div>';
-  h += duoSettingsHTML();
+  h += duoSettingsHTML() + addLanguageHTML();
   h += remindersHTML();
   h += backupHTML();
   h += '<div class="sec"><h2>Rules</h2></div><div class="group"><p class="help" style="padding-top:14px">A streak is a run of consecutive days a practice was completed. Streaks are calculated from completed timers, counters and Lichess results, and there is no button that sets one. Miss a day and that practice restarts at zero. The day\'s rating is the share of practices completed: <b>Good</b> from 40%, <b>Great</b> from 70%, <b>Best</b> from 90%, <b>Outstanding</b> at 100%. The flame at the top counts days rated Good or better.</p></div>';
@@ -381,12 +418,47 @@ function habitCal(h, weeks) {
   }
   return '<div class="heat" role="img" aria-label="Days practised, last ' + weeks + ' weeks">' + cells + "</div>";
 }
+/* ---- calendars: month and year views for every practice and for the overall rating ---- */
+var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+function calState(scope) { return state.cal[scope] || (state.cal[scope] = { mode: "month", y: +state.today.slice(0, 4), m: +state.today.slice(5, 7) }); }
+function calCell(scope, k) {
+  if (scope === "all") { var s = C.dayStats(state, k), t = s.done > 0 ? C.tierOf(s.done / s.total) : null; return { cls: t ? "g-" + t.k : "", tip: t ? t.name : "" }; }
+  var h = find(scope); return { cls: h && C.isDone(h, dayOf(k), k) ? "g-on" : "", tip: "" };
+}
+function monthGrid(scope, y, m, small) {
+  var first = new Date(y, m - 1, 1), lead = (first.getDay() + 6) % 7, days = new Date(y, m, 0).getDate(), cells = "", i;
+  for (i = 0; i < lead; i++) cells += "<i></i>";
+  for (i = 1; i <= days; i++) {
+    var k = y + "-" + (m < 10 ? "0" : "") + m + "-" + (i < 10 ? "0" : "") + i;
+    if (C.keyNum(k) > C.keyNum(state.today)) { cells += '<i class="fut">' + (small ? "" : "<b>" + i + "</b>") + "</i>"; continue; }
+    var c = calCell(scope, k);
+    cells += '<i class="' + c.cls + (k === state.today ? " now" : "") + '" title="' + k + (c.tip ? " · " + c.tip : "") + '">' + (small ? "" : "<b>" + i + "</b>") + "</i>";
+  }
+  return '<div class="mg' + (small ? " sm" : "") + '">' + cells + "</div>";
+}
+function calendarHTML(scope) {
+  var cs = calState(scope), ty = +state.today.slice(0, 4), tm = +state.today.slice(5, 7), h = "";
+  var atEnd = cs.mode === "month" ? (cs.y > ty || (cs.y === ty && cs.m >= tm)) : cs.y >= ty;
+  h += '<div class="calbar"><button type="button" class="calnav" data-act="cal-nav" data-scope="' + scope + '" data-d="-1" aria-label="Earlier">‹</button><b>' + (cs.mode === "month" ? MONTHS[cs.m - 1] + " " + cs.y : cs.y) + '</b><button type="button" class="calnav" data-act="cal-nav" data-scope="' + scope + '" data-d="1"' + (atEnd ? " disabled" : "") + ' aria-label="Later">›</button>' +
+    '<span class="seg mini"><button type="button" class="' + (cs.mode === "month" ? "on" : "") + '" data-act="cal-mode" data-scope="' + scope + '" data-m="month">Month</button><button type="button" class="' + (cs.mode === "year" ? "on" : "") + '" data-act="cal-mode" data-scope="' + scope + '" data-m="year">Year</button></span></div>';
+  if (cs.mode === "month") {
+    h += '<div class="wk"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>' + monthGrid(scope, cs.y, cs.m, false);
+  } else {
+    h += '<div class="yr">';
+    for (var m = 1; m <= 12; m++) h += '<div class="ym"><small>' + MONTHS[m - 1].slice(0, 3) + "</small>" + monthGrid(scope, cs.y, m, true) + "</div>";
+    h += "</div>";
+  }
+  var n = 0, d0 = cs.mode === "month" ? new Date(cs.y, cs.m, 0).getDate() : 0;
+  if (cs.mode === "month") { for (var i = 1; i <= d0; i++) { var k = cs.y + "-" + (cs.m < 10 ? "0" : "") + cs.m + "-" + (i < 10 ? "0" : "") + i; if (C.keyNum(k) <= C.keyNum(state.today) && calCell(scope, k).cls) n++; } }
+  else { for (var kk = C.keyNum(cs.y + "-01-01"); kk <= Math.min(C.keyNum(cs.y + "-12-31"), C.keyNum(state.today)); kk++) { var dt = new Date(kk * 864e5), key = C.dayKey(new Date(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate())); if (calCell(scope, key).cls) n++; } }
+  return '<div class="panel">' + h + '<p class="note" style="margin:10px 0 0">' + n + (n === 1 ? " day" : " days") + (scope === "all" ? " with progress" : " practised") + " this " + cs.mode + ".</p></div>";
+}
 function languagesHTML() {
   var langs = activeHabits().filter(function (h) { return h.kind === "duolingo"; });
   if (!langs.length) return "";
   return '<div class="sec"><h2>Languages</h2><p>One calendar each, verified by Duolingo</p></div>' + langs.map(function (h) {
     var st = C.habitStreak(state, h);
-    return '<div class="panel" style="margin-bottom:8px"><div class="lb-row" style="border:0;padding:0 0 10px"><span class="n">' + esc(LANG_NAME[h.lang] || h.name) + '</span><span class="f num">' + FLAME + st.n + '</span><span class="s num">Best ' + C.habitBest(state, h) + " · " + C.habitTotal(state, h) + " days total</span></div>" + habitCal(h, 12) + "</div>";
+    return '<div class="panel" style="margin-bottom:8px"><div class="lb-row" style="border:0;padding:0 0 10px"><span class="n">' + esc(langName(h)) + '</span><span class="f num">' + FLAME + st.n + '</span><span class="s num">Best ' + C.habitBest(state, h) + " · " + C.habitTotal(state, h) + " days total</span></div>" + habitCal(h, 12) + "</div>";
   }).join("");
 }
 function backupHTML() {
@@ -417,6 +489,13 @@ function duoSettingsHTML() {
     '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="save-duo">Save and verify</button></div>' +
     '<p class="help">Duolingo has no official API. A small free checker (the Cloudflare Worker in the package) reads your public profile and notices which language gained XP each day. Chess and other courses are ignored. History starts the day you set it up.</p></div>';
 }
+function addLanguageHTML() {
+  var have = {}; duoLangs().forEach(function (l) { have[l] = 1; });
+  var opts = Object.keys(LANG_CATALOG).filter(function (c) { return !have[c]; }).sort(function (a, b) { return LANG_CATALOG[a].localeCompare(LANG_CATALOG[b]); }).map(function (c) { return '<option value="' + c + '">' + esc(LANG_CATALOG[c]) + "</option>"; }).join("");
+  return '<div class="sec"><h2>Add a language</h2><p>Each gets its own streak and calendar</p></div><div class="group"><div class="field"><label for="new-lang">Language</label><select id="new-lang">' + opts + '<option value="_other">Another language…</option></select></div>' +
+    '<div class="field" style="padding-top:0"><label for="new-lang-code">Only for another language: its Duolingo code and name</label><div class="inline"><input id="new-lang-code" type="text" maxlength="3" autocapitalize="off" autocomplete="off" placeholder="code, e.g. no"><input id="new-lang-name" type="text" maxlength="24" autocomplete="off" placeholder="name"></div></div>' +
+    '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="add-lang">Add language</button></div><p class="help">XP is counted from the moment you saved your Duolingo username, for every language you study, so a language you add now already shows the days since then.</p></div>';
+}
 function duoMessage(e) {
   if (e && e.duo) return e.message;
   if (state.mode === "db") return "This preview page is not allowed to contact your checker, so nothing can be verified here. Open the installed app.";
@@ -425,7 +504,7 @@ function duoMessage(e) {
 function duoReady() { var c = state.settings.duo; return !!(c && c.user && (NATIVE_DUO || c.url)); }
 function applyDuoData(data) {
   var before = snap();
-  Object.keys(LANG_NAME).forEach(function (lang) {
+  duoLangs().forEach(function (lang) {
     var dates = (data.days && data.days[lang]) || [], set = {};
     dates.forEach(function (k) { set[k] = 1; });
     for (var i = 0; i < 14; i++) { // the last two weeks are rewritten from the checker every time
@@ -532,16 +611,134 @@ function pqCard(q) {
   }
   return h + "</details>";
 }
+var LN = self.Learn;
+function gateSet() {
+  var g = state.settings.gate = state.settings.gate || {};
+  g.exams = g.exams || {}; g.exams.cs = g.exams.cs || {}; g.exams.ec = g.exams.ec || {};
+  g.mocks = g.mocks || {}; g.mocks.cs = g.mocks.cs || []; g.mocks.ec = g.mocks.ec || [];
+  if (!g.start) { g.start = state.today; persistSettings(); }
+  return g;
+}
+function topicCounts(track) { var c = {}; (self.GateData.SYLLABUS_DATA[track] || []).forEach(function (s) { c[s.id] = s.topics.length; }); return c; }
+function topicsOf(track, sub) { var l = self.GateData.SYLLABUS_DATA[track] || []; for (var i = 0; i < l.length; i++) if (l[i].id === sub) return l[i].topics; return []; }
+function gatePlan(track, onKey) { return LN.plan(track, gateSet().start, onKey || state.today, topicCounts(track)); }
+function dayLabel(k) { var p = k.split("-"); return MONTHS[+p[1] - 1].slice(0, 3) + " " + (+p[2]); }
+function examRec(track, sub) { return gateSet().exams[track][sub] || null; }
+function subjStatus(track, sub) {
+  var r = examRec(track, sub);
+  if (!r || !r.hist || !r.hist.length) return { cls: "", text: "Not tested yet" };
+  var last = r.hist[r.hist.length - 1], pct = Math.round(last.s / last.n * 100);
+  if (!r.passedAt) return { cls: "bad", text: "Last exam " + pct + "%. Study, then retake." };
+  var due = r.due && r.due <= state.today;
+  return { cls: due ? "warn" : "ok", text: "Covered · best " + Math.round((r.best || 0) * 100) + "%" + (due ? " · revision due" : " · next revision " + dayLabel(r.due)) };
+}
+function startExam(track, kind, sub) {
+  var g = gateSet(), seed = state.today + "|" + (g.mocks[track].length + Object.keys(g.exams[track]).length) + "|" + Date.now() % 100000;
+  var n = kind === "mock" ? 20 : (kind === "revision" ? 5 : 10);
+  var qs = PQ.examSet(track, kind === "mock" ? "" : sub, n, seed);
+  if (!qs.length) { toast("No questions for this yet"); return; }
+  state.exam = { track: track, kind: kind, sub: sub || "", ids: qs.map(function (q) { return q.id; }), ans: {}, result: null, leave: false };
+  renderAll(); window.scrollTo(0, 0);
+}
+function examPick(id, v) {
+  var ex = state.exam, q = PQ.byId(id); if (!ex || ex.result || !q) return;
+  if (q.k === "MSQ") { var cur = (ex.ans[id] || []).slice(), i = cur.indexOf(v); if (i >= 0) cur.splice(i, 1); else cur.push(v); ex.ans[id] = cur.sort(); }
+  else ex.ans[id] = v;
+  renderAll(true);
+}
+function examSubmit() {
+  var ex = state.exam; if (!ex || ex.result) return;
+  var ok = 0;
+  ex.ids.forEach(function (id) { var q = PQ.byId(id), a = ex.ans[id]; if (q.k === "NAT") { var inp = $("ex-n-" + id); if (inp) a = ex.ans[id] = inp.value; } if (PQ.hasAnswer(q, a) && PQ.grade(q, a)) ok++; });
+  var n = ex.ids.length, pass = ok / n >= LN.PASS, g = gateSet(), entry = { d: state.today, s: ok, n: n };
+  if (ex.kind === "mock") g.mocks[ex.track].push(entry);
+  else {
+    var rec = g.exams[ex.track][ex.sub] || { hist: [], stage: 0 };
+    rec.hist = (rec.hist || []).concat([entry]).slice(-20);
+    rec.best = Math.max(rec.best || 0, ok / n);
+    g.exams[ex.track][ex.sub] = LN.afterExam(rec, state.today, pass);
+  }
+  ex.result = { ok: ok, n: n, pass: pass };
+  persistSettings(); pushNative(false); vibe(pass ? [15, 40, 15] : 25); renderAll(); window.scrollTo(0, 0);
+}
+function examCard(q, ex, review) {
+  var a = ex.ans[q.id], label = "GATE " + q.y + " " + q.s + " · Q" + q.q, h = '<div class="pq open"><div class="pqt" style="padding:10px 0 6px"><b>' + esc(label) + "</b><small>" + esc(subjName(q.t, q.u)) + " · " + (q.k === "MSQ" ? "Select all that apply" : (q.k === "NAT" ? "Numerical answer" : "Single answer")) + " · " + q.m + (q.m > 1 ? " marks" : " mark") + "</small></div>";
+  h += '<div class="pqwrap"><img class="pqimg" loading="lazy" src="pyq/' + q.id + '.png" alt="' + esc(label) + '"></div>';
+  if (review) {
+    var ok = PQ.hasAnswer(q, a) && PQ.grade(q, a);
+    h += '<div class="pqr ' + (ok ? "ok" : "bad") + '"><b>' + (ok ? "Correct" : (PQ.hasAnswer(q, a) ? "Not correct" : "Not answered")) + "</b>" + (PQ.hasAnswer(q, a) ? " · You answered " + esc(Array.isArray(a) ? a.join(", ") : a) : "") + (ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div>";
+  } else if (q.k === "NAT") h += '<div class="pqa"><input id="ex-n-' + q.id + '" class="pqn" type="text" inputmode="decimal" autocomplete="off" placeholder="Your answer" value="' + esc(a || "") + '" data-ex-n="' + q.id + '"></div>';
+  else h += '<div class="pqa">' + ["A", "B", "C", "D"].map(function (o) { var on = q.k === "MSQ" ? (a || []).indexOf(o) >= 0 : a === o; return '<button type="button" class="pqo' + (on ? " on" : "") + '" data-act="ex-pick" data-id="' + q.id + '" data-v="' + o + '" aria-pressed="' + on + '">' + o + "</button>"; }).join("") + "</div>";
+  return h + "</div>";
+}
+function examHTML() {
+  var ex = state.exam, qs = ex.ids.map(PQ.byId), name = ex.kind === "mock" ? "Mock test" : (ex.kind === "revision" ? "Revision test" : "Subject exam") + " · " + subjName(ex.track, ex.sub);
+  var h = '<div class="sec" style="margin-top:6px"><h2>' + esc(name) + '</h2><p>' + ex.track.toUpperCase() + "</p></div>";
+  if (ex.result) {
+    var r = ex.result, pct = Math.round(r.ok / r.n * 100), rec = ex.kind === "mock" ? null : examRec(ex.track, ex.sub);
+    h += '<div class="panel exres ' + (ex.kind === "mock" ? "" : (r.pass ? "ok" : "bad")) + '"><div class="big num">' + r.ok + " / " + r.n + "</div><p>" + pct + "% " + (ex.kind === "mock" ? "" : (r.pass ? "· passed. This subject is covered." : "· below the " + Math.round(LN.PASS * 100) + "% pass mark. Study it again and retake.")) + "</p>" +
+      (rec && rec.due && r.pass ? '<p class="note" style="margin:6px 0 0">Next revision test: ' + dayLabel(rec.due) + ".</p>" : "") +
+      '<div class="btnrow"><button type="button" class="btn" data-act="ex-close">Back to the plan</button></div></div>';
+    h += '<div class="sec"><h2>Review</h2><p>Official keys</p></div><div class="panel">' + qs.map(function (q) { return examCard(q, ex, true); }).join("") + "</div>";
+    return h;
+  }
+  var answered = qs.filter(function (q) { return PQ.hasAnswer(q, ex.ans[q.id]); }).length;
+  h += '<div class="panel">' + qs.map(function (q) { return examCard(q, ex, false); }).join("") + "</div>";
+  h += '<div class="btnrow" style="margin-top:14px"><button type="button" class="btn" data-act="ex-submit">Submit (' + answered + " of " + qs.length + ' answered)</button></div>' +
+    '<div class="btnrow"><button type="button" class="btn sec2" data-act="ex-leave">' + (ex.leave ? "Tap again to leave. Answers are lost." : "Leave this test") + "</button></div>" +
+    '<p class="note">Unanswered questions count as wrong. Questions are shown with the official key only after you submit.</p>';
+  return h;
+}
+function planHTML(track) {
+  var p = gatePlan(track), G = self.GateData, h = "", inf = LN.INFO[track], g = gateSet();
+  var passed = LN.ORDER[track].filter(function (s) { var r = g.exams[track][s]; return r && r.passedAt; }).length;
+  h += '<div class="panel cdown"><div><b class="num">' + Math.max(0, p.daysLeft) + '</b><small>days to GATE ' + track.toUpperCase() + "</small></div><div><b>" + dayLabel(LN.EXAM[track]) + ' 2027</b><small>' + passed + " of " + LN.ORDER[track].length + ' subjects covered</small></div></div>';
+  var items = "";
+  LN.ORDER[track].forEach(function (s) { var r = g.exams[track][s]; if (r && r.passedAt && r.due && r.due <= state.today) items += '<div class="pyq"><div class="l"><b>Revision test · ' + esc(subjName(track, s)) + '</b><span class="s">Spaced revision is due. 5 questions.</span></div><button type="button" class="mk" data-act="ex-start" data-p="' + track + '" data-kind="revision" data-sub="' + s + '">Start</button></div>'; });
+  if (p.phase === "done") items += '<p class="note" style="margin:0">The exam date has passed.</p>';
+  else if (p.phase === "learn" && p.today) {
+    var t = p.today, tl = topicsOf(track, t.sub), r0 = g.exams[track][t.sub];
+    items += '<div class="phead"><b>' + esc(subjName(track, t.sub)) + '</b><span>Day ' + (t.idx + 1) + " of this subject · until " + dayLabel(t.to) + "</span></div>";
+    if (inf[t.sub].needs && t.idx === 0) items += '<p class="note" style="margin:0 0 8px">' + esc(inf[t.sub].needs) + "</p>";
+    if (t.study.length) t.study.forEach(function (j) {
+      items += '<details class="topic" data-sub="tp-' + track + t.sub + j + '"' + (state.openSub["tp-" + track + t.sub + j] ? " open" : "") + '><summary><b>' + esc(tl[j]) + '</b><small>Learn today</small></summary><ol class="routine">' + LN.ROUTINE.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ol></details>";
+    });
+    if (t.examDay) items += '<p class="note" style="margin:8px 0">Exam day for this subject. Take the exam when you can explain every topic aloud.</p>';
+    items += '<div class="btnrow"><button type="button" class="btn' + (t.examDay ? "" : " sec2") + '" data-act="ex-start" data-p="' + track + '" data-kind="subject" data-sub="' + t.sub + '">' + (r0 && r0.passedAt ? "Retake the exam" : (track === "cs" ? "Check yourself: take the exam" : "Take the subject exam")) + '</button><button type="button" class="btn sec2" data-act="pq-sub" data-p="' + track + '" data-u="' + t.sub + '">Practice 5 questions</button></div>';
+    var late = LN.ORDER[track].filter(function (s) { var b = p.blocks.filter(function (x) { return x.sub === s; })[0]; return b && b.to < LN.dn(state.today) && !(g.exams[track][s] && g.exams[track][s].passedAt); });
+    if (late.length) items += '<p class="note" style="margin:10px 0 0">Behind on: ' + late.map(function (s) { return esc(subjName(track, s)); }).join(", ") + ". Pass their exams to catch up.</p>";
+  } else if (p.phase === "final" && p.final) {
+    items += '<div class="phead"><b>Final fortnight · day ' + p.final.day + '</b><span>Revise, test, repeat</span></div><p class="note" style="margin:0 0 8px">Today revise <b>' + esc(subjName(track, p.final.sub)) + '</b>: re-read your own notes, redo its hardest official questions, then test yourself.</p>' +
+      '<div class="btnrow"><button type="button" class="btn" data-act="ex-start" data-p="' + track + '" data-kind="revision" data-sub="' + p.final.sub + '">Revision test</button><button type="button" class="btn sec2" data-act="ex-start" data-p="' + track + '" data-kind="mock" data-sub="">Mock test (20)</button></div>';
+  }
+  return h + '<div class="sec"><h2>Today\'s plan</h2><p>' + (p.phase === "learn" ? "Learning phase" : (p.phase === "final" ? "Final phase" : "")) + '</p></div><div class="panel">' + items + "</div>";
+}
+function subjectsHTML(track) {
+  var inf = LN.INFO[track];
+  return '<div class="sec"><h2>Subjects</h2><p>Covered only by passing the exam</p></div><div class="panel" style="padding:6px 14px">' + LN.ORDER[track].map(function (s) {
+    var st = subjStatus(track, s), tl = topicsOf(track, s), key = "sj-" + track + s;
+    return '<details class="subj" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + '><summary><span>' + esc(subjName(track, s)) + '<small class="st ' + st.cls + '">' + esc(st.text) + '</small></span></summary><div class="topics">' +
+      '<p class="note" style="width:100%;margin:0 0 6px"><b>Questions to answer in your own words</b></p><ul class="bigq">' + inf[s].big.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" +
+      '<p class="note" style="width:100%;margin:8px 0 4px"><b>Syllabus topics</b></p>' + tl.map(function (t) { return '<b class="chip">' + esc(t) + "</b>"; }).join("") +
+      '<div class="btnrow" style="width:100%"><button type="button" class="btn small" data-act="ex-start" data-p="' + track + '" data-kind="subject" data-sub="' + s + '">Take the exam</button></div></div></details>';
+  }).join("") + "</div>";
+}
+function mocksHTML(track) {
+  var m = gateSet().mocks[track].slice(-5).reverse();
+  return '<div class="sec"><h2>Mock tests</h2><p>20 mixed questions</p></div><div class="panel">' + (m.length ? m.map(function (x) { return '<div class="row2"><span>' + dayLabel(x.d) + '</span><b class="num">' + x.s + " / " + x.n + "</b></div>"; }).join("") : '<p class="note" style="margin:0">No mock test taken yet.</p>') +
+    '<div class="btnrow"><button type="button" class="btn sec2" data-act="ex-start" data-p="' + track + '" data-kind="mock" data-sub="">Take a mock test</button></div></div>';
+}
 function gateHTML() {
-  var G = self.GateData, paper = state.gateTab, d = today(), st = (d && d.pyq && d.pyq[paper]) || {};
-  var gs = (state.settings.gate && state.settings.gate[paper]) || {};
+  if (state.exam) return examHTML();
+  var G = self.GateData, paper = state.gateTab, d = today();
   var h = '<div class="seg" role="group" aria-label="Paper">' + ["cs", "ec"].map(function (p) {
     return '<button type="button" class="' + (p === paper ? "on" : "") + '" data-act="gate-paper" data-p="' + p + '" aria-pressed="' + (p === paper) + '">' + p.toUpperCase() + "</button>";
   }).join("") + "</div>";
+  h += planHTML(paper);
 
   var picks = PQ.dailySet(paper, state.today, pyqSeen(paper));
   var done = picks.filter(function (x) { return pyqEntry(d, paper, x.id); }), right = done.filter(function (x) { return pyqEntry(d, paper, x.id).ok; }).length;
-  h += '<div class="sec"><h2>Today\'s ' + paper.toUpperCase() + ' questions</h2><p class="num">' + done.length + " of " + picks.length + " answered" + (done.length ? " · " + right + " correct" : "") + "</p></div><div class=\"panel\">";
+  h += '<div class="sec"><h2>Daily ' + paper.toUpperCase() + ' questions</h2><p class="num">' + done.length + " of " + picks.length + " answered" + (done.length ? " · " + right + " correct" : "") + "</p></div><div class=\"panel\">";
   h += picks.map(pqCard).join("");
   h += '<p class="note" style="margin-top:12px">Real questions from the official GATE papers, checked against the official answer keys: 5 select-all, 4 single answer and 1 numerical a day, new ones first. Years in the app so far: ' + PQ.years(paper) + ".</p></div>";
 
@@ -552,23 +749,7 @@ function gateHTML() {
   if (sel && sc[sel]) h += '<div style="margin-top:10px">' + PQ.subjectSet(paper, sel, state.today, pyqSeen(paper)).map(pqCard).join("") + "</div>";
   h += "</div>";
 
-  var sug = G.suggest(paper, gs, C.keyNum(state.today), 3);
-  h += '<div class="sec"><h2>Suggested concepts</h2><p>Weakest subjects first</p></div><div class="panel">';
-  h += sug.length ? sug.map(function (x) {
-    return '<div class="pyq"><div class="l"><b>' + esc(x.topic) + '</b><span class="s">' + esc(x.subject) + '</span></div><button type="button" class="mk" data-act="topic" data-p="' + paper + '" data-k="' + x.key + '">Covered</button></div>';
-  }).join("") : '<p class="note" style="margin:0">Every topic in this syllabus is marked covered.</p>';
-  h += "</div>";
-
-  var total = 0, cov = 0;
-  G.SYLLABUS_DATA[paper].forEach(function (s) { s.topics.forEach(function (t, j) { total++; if (gs[s.id + ":" + j]) cov++; }); });
-  h += '<div class="sec"><h2>Syllabus coverage</h2><p class="num">' + cov + " of " + total + " topics</p></div><div class=\"panel\" style=\"padding:6px 14px\">";
-  h += G.SYLLABUS_DATA[paper].map(function (s) {
-    var n = 0; s.topics.forEach(function (t, j) { if (gs[s.id + ":" + j]) n++; });
-    var key = paper + "-" + s.id;
-    return '<details class="subj" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + '><summary><span>' + esc(s.name) + '</span><span class="num">' + n + "/" + s.topics.length + '</span></summary><div class="topics">' +
-      s.topics.map(function (t, j) { var on = gs[s.id + ":" + j]; return '<button type="button" class="chip tp' + (on ? " ok" : "") + '" data-act="topic" data-p="' + paper + '" data-k="' + s.id + ":" + j + '" aria-pressed="' + !!on + '">' + esc(t) + "</button>"; }).join("") + "</div></details>";
-  }).join("");
-  h += "</div>";
+  h += subjectsHTML(paper) + mocksHTML(paper);
   h += '<p class="note" style="text-align:center;margin-top:16px">Subjects and topics follow the official GATE 2027 ' + paper.toUpperCase() + ' syllabus. <a class="lnk" href="' + G.SYLLABUS[paper] + '" target="_blank" rel="noopener">Syllabus PDF</a> · <a class="lnk" href="' + G.DOWNLOADS + '" target="_blank" rel="noopener">All papers and keys</a></p>';
   return h;
 }
@@ -582,11 +763,11 @@ function factsHTML(h) {
   var st = C.habitStreak(state, h);
   return '<div class="facts"><div class="fact"><b class="num">' + st.n + "</b><small>Streak</small></div><div class=\"fact\"><b class=\"num\">" + C.habitBest(state, h) + "</b><small>Best</small></div><div class=\"fact\"><b class=\"num\">" + C.habitTotal(state, h) + "</b><small>Days total</small></div></div>";
 }
-function sheetBody(h) { return sheetBody0(h) + learnHTML(h); }
+function sheetBody(h) { return sheetBody0(h) + learnHTML(h) + innovationHTML(h) + '<div class="sec" style="margin:20px 0 8px"><h2 style="font-size:18px">History</h2><p>Month and year</p></div>' + calendarHTML(h.id); }
 function sheetBody0(h) {
   var d = today(), k = state.today, done = C.isDone(h, d, k), g = C.goalOf(h, d, k);
   if (h.kind === "duolingo") {
-    var du = state.duo, cfgd = state.settings.duo || {}, ln = LANG_NAME[h.lang];
+    var du = state.duo, cfgd = state.settings.duo || {}, ln = langName(h);
     var dmsg = du.busy ? "Checking with Duolingo…" : (du.err || du.msg || (done ? "Verified: you earned XP in " + ln + " today" + (((du.xp || {})[h.lang] || {})[k] ? " (+" + du.xp[h.lang][k] + " XP)" : "") + "." : "No XP in " + ln + " yet today."));
     return '<div class="status ' + (du.err ? "err" : (done ? "ok" : "")) + '" style="margin-top:16px">' + esc(dmsg) + "</div>" +
       (duoReady() ? '<div class="btnrow"><button type="button" class="btn" data-act="verify-duo"' + (du.busy ? " disabled" : "") + ">" + (du.busy ? "Checking…" : "Verify now") + "</button></div>"
@@ -595,10 +776,10 @@ function sheetBody0(h) {
       '<p class="note">Counts only XP earned in the ' + ln + " course. Chess, Math, Music and your other languages never count." + "</p>" + factsHTML(h);
   }
   if (h.kind === "timer") {
-    var t = runTimer(), running = t && t.id === h.id, secs = liveSecs(h), target = g * 60;
+    var running = !!runTimer(h.id), secs = liveSecs(h), target = g * 60;
     return dialHTML(Math.min(1, secs / target), fmtClock(secs), "of " + g + " min", done) +
       '<div class="btnrow"><button type="button" class="btn" data-act="timer-toggle" data-id="' + esc(h.id) + '">' + (running ? "Pause" : (secs > 0 ? "Resume" : "Start session")) + "</button></div>" +
-      '<p class="note">' + (done ? "Done for today. You can keep going, extra time is kept." : "The practice counts the moment the timer reaches " + g + " min. Pausing saves the time so far.") + "</p>" + factsHTML(h);
+      '<p class="note">' + (done ? "Done for today. You can keep going, extra time is kept." : "The practice counts the moment the timer reaches " + g + " min. Pausing saves the time so far. Up to two sessions can run at once.") + "</p>" + factsHTML(h);
   }
   if (h.kind === "pyq") {
     var pn = C.progressOf(h, d);
@@ -618,7 +799,7 @@ function sheetBody0(h) {
       '<div class="chips" style="margin-top:12px"><b class="chip">Solves ' + tm.length + "/" + g + '</b><b class="chip">Best ' + (best ? fmtMs(best) : "–") + '</b><b class="chip">ao5 ' + (ao5 ? fmtMs(ao5) : "–") + "</b></div>" +
       '<div class="solves">' + tm.slice(-12).map(function (x) { return '<b class="chip">' + fmtMs(x) + "</b>"; }).join("") + "</div>" +
       '<div class="btnrow"><button type="button" class="btn sec2" data-act="undo-solve" data-id="' + esc(h.id) + '"' + (tm.length ? "" : " disabled") + ">Remove last solve</button></div>" +
-      '<p class="note">Each timed solve is logged. The practice counts at ' + g + " solves." + "</p>" + factsHTML(h);
+      '<p class="note">Each timed solve is logged. The practice counts at ' + g + " solves." + "</p>" + factsHTML(h) + cubeExtraHTML(h);
   }
   /* lichess */
   var l = d && d.lichess || C.emptyLichess(), li = state.lich, u = state.settings.lichess;
@@ -671,18 +852,19 @@ function ready() {
 /* ---- live updates without rebuilding the DOM ---- */
 function tick() {
   var k = dayKeyNow();
-  if (k !== state.today) { if (runTimer()) pauseTimer(true); state.today = k; renderAll(); return; }
-  var t = runTimer(); if (!t) return;
-  var h = find(t.id); if (!h) return;
-  var secs = liveSecs(h), g = C.goalOf(h, dayOf(t.key), t.key), target = g * 60;
-  if (secs >= target) { pauseTimer(); toast(h.name + " target reached"); return; }
-  var req = document.querySelector('[data-req="' + t.id + '"]'); if (req) req.textContent = "Running · " + fmtClock(secs) + " of " + g + " min";
-  var m = document.querySelector('[data-meter="' + t.id + '"]'); if (m) m.style.width = Math.round(secs / target * 100) + "%";
-  if (state.sheet === t.id) {
-    var big = $("dial-big"), arc = $("dial-arc");
-    if (big) big.textContent = fmtClock(secs);
-    if (arc) arc.setAttribute("stroke-dashoffset", (2 * Math.PI * 54 * (1 - secs / target)).toFixed(1));
-  }
+  if (k !== state.today) { pauseAll(true); state.today = k; renderAll(); return; }
+  runTimers().slice().forEach(function (t) {
+    var h = find(t.id); if (!h) return;
+    var secs = liveSecs(h), g = C.goalOf(h, dayOf(t.key), t.key), target = g * 60;
+    if (secs >= target) { pauseTimer(t.id); toast(h.name + " target reached"); return; }
+    var req = document.querySelector('[data-req="' + t.id + '"]'); if (req) req.textContent = "Running · " + fmtClock(secs) + " of " + g + " min";
+    var m = document.querySelector('[data-meter="' + t.id + '"]'); if (m) m.style.width = Math.round(secs / target * 100) + "%";
+    if (state.sheet === t.id) {
+      var big = $("dial-big"), arc = $("dial-arc");
+      if (big) big.textContent = fmtClock(secs);
+      if (arc) arc.setAttribute("stroke-dashoffset", (2 * Math.PI * 54 * (1 - secs / target)).toFixed(1));
+    }
+  });
 }
 function dayKeyNow() { return C.dayKey(new Date()); }
 
@@ -716,7 +898,7 @@ document.addEventListener("click", function (e) {
   var b = e.target.closest("[data-act]"); if (!b) return;
   var act = b.getAttribute("data-act"), id = b.getAttribute("data-id"), h = id ? find(id) : null;
   if (act === "close") closeSheet();
-  else if (act === "timer-toggle" && h) { var t = runTimer(); if (t && t.id === id) pauseTimer(); else startTimer(h); }
+  else if (act === "timer-toggle" && h) { if (runTimer(id)) pauseTimer(id); else startTimer(h); }
   else if (act === "bump" && h) bump(h, +b.getAttribute("data-n"));
   else if (act === "undo-solve" && h) undoSolve(h);
   else if (act === "verify") verifyLichess(false);
@@ -757,6 +939,31 @@ document.addEventListener("click", function (e) {
     if (msg) toast(msg); else toast("Backup restored");
     renderAll();
   }
+  else if (act === "idea-save") {
+    var it = ($("idea-text").value || "").trim(); if (!it) { toast("Write the idea first"); return; }
+    ideas().push({ k: state.today, t: it }); if (ideas().length > 300) ideas().shift(); persistSettings(); toast("Idea saved"); renderSheet();
+  }
+  else if (act === "idea-del") { ideas().splice(+b.getAttribute("data-i"), 1); persistSettings(); renderSheet(); }
+  else if (act === "add-lang") {
+    var sel = $("new-lang").value, code = sel, nm = LANG_CATALOG[sel];
+    if (sel === "_other") { code = ($("new-lang-code").value || "").trim().toLowerCase(); nm = ($("new-lang-name").value || "").trim(); if (!/^[a-z]{2,3}$/.test(code) || !nm) { toast("Enter a 2 or 3 letter code and a name"); return; } }
+    if (!code) return;
+    if (duoLangs().indexOf(code) >= 0) { toast(nm + " is already added"); return; }
+    var pname = nm + " on Duolingo", lid = C.slug(pname), hh = { id: lid, name: pname, kind: "duolingo", goal: 0, unit: "", lang: code, active: true, order: state.habits.length };
+    if (find(lid)) { toast(nm + " is already added"); return; }
+    LANG_CATALOG[code] = LANG_CATALOG[code] || nm; state.habits.push(hh); persistHabit(hh); toast(nm + " added"); pushNative(true); renderAll(); verifyDuolingo();
+  }
+  else if (act === "ex-start") startExam(b.getAttribute("data-p"), b.getAttribute("data-kind"), b.getAttribute("data-sub"));
+  else if (act === "ex-pick") examPick(id, b.getAttribute("data-v"));
+  else if (act === "ex-submit") examSubmit();
+  else if (act === "ex-leave") { if (state.exam.leave) { state.exam = null; } else state.exam.leave = true; renderAll(); window.scrollTo(0, 0); }
+  else if (act === "ex-close") { state.exam = null; renderAll(); window.scrollTo(0, 0); }
+  else if (act === "cal-nav") {
+    var sc = b.getAttribute("data-scope"), cs = calState(sc), dd = +b.getAttribute("data-d");
+    if (cs.mode === "month") { cs.m += dd; if (cs.m < 1) { cs.m = 12; cs.y--; } if (cs.m > 12) { cs.m = 1; cs.y++; } } else cs.y += dd;
+    renderAll(); renderSheet();
+  }
+  else if (act === "cal-mode") { calState(b.getAttribute("data-scope")).mode = b.getAttribute("data-m"); renderAll(); renderSheet(); }
   else if (act === "pq-pick") pyqPick(id, b.getAttribute("data-v"));
   else if (act === "pq-submit") pyqSubmit(id);
   else if (act === "pq-sub") { var pp = b.getAttribute("data-p"), uu = b.getAttribute("data-u"); state.pyqSub[pp] = state.pyqSub[pp] === uu ? "" : uu; renderAll(); }
@@ -771,7 +978,7 @@ document.addEventListener("click", function (e) {
   else if (act === "allow-notify" && NATIVE) { NATIVE.requestPermission(); setTimeout(function () { renderAll(); }, 1500); }
   else if (act === "test-notify" && NATIVE) { NATIVE.test(); toast("Test notification sent"); }
 });
-document.addEventListener("input", function (e) { var n = e.target.getAttribute && e.target.getAttribute("data-pq-n"); if (n) state.pyqDraft[n] = e.target.value; });
+document.addEventListener("input", function (e) { var n = e.target.getAttribute && e.target.getAttribute("data-pq-n"); if (n) state.pyqDraft[n] = e.target.value; var x = e.target.getAttribute && e.target.getAttribute("data-ex-n"); if (x && state.exam) state.exam.ans[x] = e.target.value; });
 document.addEventListener("change", function (e) {
   if (e.target.id === "summary-time") { state.settings.summaryAt = /^\d\d:\d\d$/.test(e.target.value) ? e.target.value : ""; persistSettings(); pushNative(true); toast(state.settings.summaryAt ? "Daily check set for " + state.settings.summaryAt : "Daily check turned off"); return; }
   var g = e.target.getAttribute && e.target.getAttribute("data-goal"); if (!g) return;
@@ -799,24 +1006,31 @@ function summaryAt() { return state.settings.summaryAt === undefined ? "22:00" :
 function noteLine(h) {
   var g = C.effectiveGoal(h, state.today);
   if (h.kind === "lichess") return "Win 2 bullet, 1 blitz, 1 rapid and 1 classical (rated)";
-  if (h.kind === "duolingo") return "Earn XP in " + LANG_NAME[h.lang] + " on Duolingo";
+  if (h.kind === "duolingo") return "Earn XP in " + langName(h) + " on Duolingo";
   if (h.kind === "pyq") return "Solve today's GATE PYQs";
   if (h.id === "read-a-book") return "Read " + g + " min: Atomic Habits or Zero to One";
+  if (h.id === "research") return "Innovation time: start your " + g + " min timer";
   if (h.kind === "timer") return "Start your " + g + " min timer";
   if (h.kind === "cube") return "Time " + g + " solves";
   return "Log " + g + " " + (h.unit || "items");
 }
 /* one new thing to learn per practice, a different one each day */
+function gateTips(track) { // what the plan holds on each of the next 30 days
+  var out = [];
+  for (var i = 0; i < 30; i++) {
+    var p = gatePlan(track, C.shift(state.today, i)), txt = "Revise your weakest subject and test yourself";
+    if (p.phase === "learn" && p.today) {
+      var t = p.today, tl = topicsOf(track, t.sub), names = t.study.map(function (j) { return tl[j]; });
+      txt = subjName(track, t.sub) + ": " + (names.length ? names.join("; ") : "test yourself with the subject exam");
+    } else if (p.phase === "final" && p.final) txt = "Final fortnight: revise " + subjName(track, p.final.sub) + " and take a test";
+    else if (p.phase === "done") txt = "";
+    out.push(txt);
+  }
+  return out;
+}
 function learnTips(h) {
   var GD = self.GateData, out = [];
-  if (h.id === "gate-cs-preparation" || h.id === "gate-ec-preparation") {
-    var track = h.id === "gate-cs-preparation" ? "cs" : "ec", gs = (state.settings.gate && state.settings.gate[track]) || {};
-    (GD.SYLLABUS_DATA[track] || []).forEach(function (sub) {
-      sub.topics.forEach(function (t, j) { if (!gs[sub.id + ":" + j] && out.length < 30) out.push(t + " (" + sub.name + ")"); });
-    });
-    if (!out.length) out.push("Revise your weakest subject and solve its practice questions");
-    return out;
-  }
+  if (h.id === "gate-cs-preparation" || h.id === "gate-ec-preparation") return gateTips(h.id === "gate-cs-preparation" ? "cs" : "ec");
   if (h.kind === "pyq") {
     var seen = {}, list = [];
     ["cs", "ec"].forEach(function (t) { Object.keys(PQ.subjects(t)).forEach(function (u) { var n = subjName(t, u) + " (" + t.toUpperCase() + ")"; if (!seen[n]) { seen[n] = 1; list.push("Revise " + n + ", then do its 5 practice questions"); } }); });
@@ -826,6 +1040,7 @@ function learnTips(h) {
 }
 function learnToday(h) {
   var list = learnTips(h); if (!list.length) return "";
+  if (h.id === "gate-cs-preparation" || h.id === "gate-ec-preparation") return list[0];
   return list[C.keyNum(state.today) % list.length];
 }
 function learnHTML(h) {
@@ -842,7 +1057,7 @@ function pushNative(now) {
       NATIVE.setSchedule(JSON.stringify({
         summary: summaryAt(),
         all: act.map(function (h) { return { id: h.id, name: h.name, kind: h.kind, lang: h.lang || "" }; }),
-        items: act.map(function (h) { return { id: h.id, name: h.name, kind: h.kind, lang: h.lang || "", line: noteLine(h), tips: learnTips(h).map(function (x) { return "Learn today: " + x; }), times: timesFor(h) }; }).filter(function (i) { return i.times.length; })
+        items: act.map(function (h) { return { id: h.id, name: h.name, kind: h.kind, lang: h.lang || "", line: noteLine(h), tips: learnTips(h).map(function (x) { return x ? "Learn today: " + x : ""; }), aligned: /^gate-(cs|ec)-preparation$/.test(h.id) ? LN.dn(state.today) : 0, times: timesFor(h) }; }).filter(function (i) { return i.times.length; })
       }));
       NATIVE.sync(JSON.stringify({
         today: state.today, lichess: state.settings.lichess || "",
@@ -881,7 +1096,7 @@ function autoVerify() {
   if (state.ready && state.settings.lichess && state.mode !== "db" && !state.lich.busy && Date.now() - state.lich.at > 120000) verifyLichess(false);
 }
 function resumeThings() {
-  if (runTimer()) keepAwake(true);
+  if (runTimers().length) keepAwake(true);
   if (state.settings.lichess && state.mode !== "db") verifyLichess(false);
   if (duoReady() && (NATIVE_DUO || state.mode !== "db")) verifyDuolingo();
 }

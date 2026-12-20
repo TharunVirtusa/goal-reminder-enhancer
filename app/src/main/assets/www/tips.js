@@ -39,15 +39,20 @@
       "Develop minor pieces, castle early, connect your rooks."
     ],
     "research": [
-      "Read papers in three passes: abstract and conclusion, figures, then the details.",
-      "Write your research question in one sentence. If you cannot, you are not ready to run experiments.",
-      "Keep a literature table: paper, problem, method, result, limitation.",
-      "State a falsifiable hypothesis and the result that would prove you wrong.",
-      "Always run a simple baseline first. It tells you whether your idea adds anything.",
-      "Log every experiment: date, settings, seed, result. Future you will need it.",
-      "Draft the related-work section early. It shows where your contribution fits.",
-      "An ablation study removes one part at a time to show which part helps.",
-      "Use a reference manager and add citations as you read, not at the end."
+      "Pick a problem that people face every day and nobody solves well. Write it in one sentence.",
+      "Ask what this would look like if it were 10 times better, not 10 percent better.",
+      "Combine two fields you know and list three things the combination could do.",
+      "Find the stated limitation in a recent paper and sketch a way around it.",
+      "Invert the problem: how would you make the system fail on purpose? Now design against that.",
+      "SCAMPER an existing device: substitute, combine, adapt, modify, put to another use, eliminate, reverse.",
+      "Write down an assumption everyone in your field makes, then ask what follows if it is false.",
+      "List what became cheap or possible in the last five years. What can you build now that you could not before?",
+      "Take an abandoned idea. Why did it fail then, and is that reason still true?",
+      "Describe one person's worst hour with the current solution. Start your design from that hour.",
+      "Constraint game: design it with a hundredth of the budget or a tenth of the power.",
+      "Find a contradiction, such as faster but cheaper, and look for a way to get both.",
+      "Explain your idea to a ten-year-old. Where the explanation breaks is where the real work is.",
+      "Design the smallest experiment that could prove your idea wrong this week."
     ],
     "rubik-s-cube-practice": [
       "Inspection: plan the whole cross during the 15 seconds before you start.",
@@ -126,6 +131,13 @@
       "Take an easier week every 4 to 8 weeks to let your body catch up.",
       "Brace your core before every heavy lift."
     ],
+    "duo-any": [
+      "Say five sentences out loud using today's new words. Speaking makes words stick.",
+      "Learn the 10 most common verbs first. They appear in almost every sentence.",
+      "Learn words in phrases, not on their own.",
+      "Listen to a short clip in the language and write down three words you recognise.",
+      "Review yesterday's mistakes before starting new lessons."
+    ],
     "duo-ko": [
       "Korean: 은/는 marks the topic, 이/가 marks the subject.",
       "Korean: add 요 to most verb stems for the polite form.",
@@ -153,7 +165,7 @@
   };
   function forHabit(h) {
     if (!h) return [];
-    if (h.kind === "duolingo") return T["duo-" + h.lang] || [];
+    if (h.kind === "duolingo") return T["duo-" + h.lang] || T["duo-any"];
     return T[h.id] || [];
   }
   var api = { TIPS: T, forHabit: forHabit };
