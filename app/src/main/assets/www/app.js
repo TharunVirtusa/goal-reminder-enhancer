@@ -516,7 +516,7 @@ function applyDuoData(data) {
     for (var i = 0; i < 14; i++) { // the last two weeks are rewritten from the checker every time
       var k = C.shift(state.today, -i), d0 = state.days[k], had = !!(d0 && d0.duo && d0.duo[lang]);
       if (set[k] && !had) { var d1 = getDay(k); d1.duo = d1.duo || {}; d1.duo[lang] = true; commitDay(k); }
-      else if (!set[k] && had && data.since && C.keyNum(k) >= C.keyNum(data.since)) { delete d0.duo[lang]; commitDay(k); } // only days this phone was watching can be corrected
+      else if (!set[k] && had && !NATIVE_DUO) { delete d0.duo[lang]; commitDay(k); } // the phone only adds days; only the web checker corrects them
     }
     dates.forEach(function (k) {
       if (C.keyNum(k) < C.keyNum(state.today) - 13 && !(state.days[k] && state.days[k].duo && state.days[k].duo[lang])) { var d2 = getDay(k); d2.duo = d2.duo || {}; d2.duo[lang] = true; commitDay(k); }
