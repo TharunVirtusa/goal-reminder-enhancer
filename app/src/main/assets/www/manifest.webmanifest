@@ -1,6 +1,6 @@
 {
-  "name": "Streak board",
-  "short_name": "Streaks",
+  "name": "Goal Reminder and Enhancer",
+  "short_name": "Goals",
   "description": "Earned daily streaks for every skill you practise, with Lichess verification.",
   "start_url": "./",
   "scope": "./",
