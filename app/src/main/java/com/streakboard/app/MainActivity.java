@@ -69,6 +69,7 @@ public class MainActivity extends Activity {
         });
 
         bridge = new NativeBridge(this);
+        DuoJob.schedule(getApplicationContext());
         web.addJavascriptInterface(bridge, "StreakNative");
         web.loadUrl("https://" + HOST + "/assets/www/index.html");
 
@@ -108,5 +109,15 @@ public class MainActivity extends Activity {
     protected void onPause() {
         web.onPause();
         super.onPause();
+    }
+
+    /** Runs a line of JavaScript in the web view from any thread. */
+    void runJs(final String js) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (web != null) web.evaluateJavascript(js, null);
+            }
+        });
     }
 }

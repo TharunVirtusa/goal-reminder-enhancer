@@ -62,6 +62,27 @@ public class NativeBridge {
     }
 
     @JavascriptInterface
+    public void duoSetUser(String user) {
+        DuoCheck.setUser(app, user);
+        DuoJob.schedule(app);
+    }
+
+    /** Looks at Duolingo on a background thread, then tells the web app to read the result. */
+    @JavascriptInterface
+    public void duoRefresh() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                DuoCheck.refresh(app);
+                if (activity instanceof MainActivity) ((MainActivity) activity).runJs("self.onDuoNative && self.onDuoNative()");
+            }
+        }).start();
+    }
+
+    @JavascriptInterface
+    public String duoData() { return DuoCheck.data(app); }
+
+    @JavascriptInterface
     public void test() {
         Notifier.post(app, 9999, "Streak board", "Reminders are working.");
     }

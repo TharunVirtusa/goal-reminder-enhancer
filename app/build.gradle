@@ -6,17 +6,32 @@ android {
     namespace 'com.streakboard.app'
     compileSdk 34
 
+    signingConfigs {
+        // One fixed key for every build, so a new APK installs over the old one and keeps your data.
+        // Keep the same app/streakboard.jks in the repo for as long as you use the app.
+        shared {
+            storeFile file('streakboard.jks')
+            storePassword 'streakboard'
+            keyAlias 'streakboard'
+            keyPassword 'streakboard'
+        }
+    }
+
     defaultConfig {
         applicationId "com.streakboard.app"
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.shared
+        }
         release {
             minifyEnabled false
+            signingConfig signingConfigs.shared
         }
     }
 

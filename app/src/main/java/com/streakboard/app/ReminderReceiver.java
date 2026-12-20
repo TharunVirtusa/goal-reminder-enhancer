@@ -8,6 +8,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.Set;
+import java.util.TimeZone;
 
 /**
  * Fires at each reminder time. It always arms tomorrow's alarm first, then posts a
@@ -55,6 +56,21 @@ public class ReminderReceiver extends BroadcastReceiver {
         return false;
     }
 
+    /** One new thing to learn, a different one each day, taken from the list the web app sent. */
+    private static String tip(JSONObject it) {
+        JSONArray tips = it.optJSONArray("tips");
+        if (tips == null || tips.length() == 0) return "";
+        long now = System.currentTimeMillis();
+        long day = (now + TimeZone.getDefault().getOffset(now)) / 86400000L;
+        return tips.optString((int) (day % tips.length()), "");
+    }
+
+    private static boolean duoDone(Context c, JSONObject it) {
+        if (DuoCheck.user(c).isEmpty()) return false;
+        DuoCheck.refresh(c);
+        return DuoCheck.doneToday(c, it.optString("lang"));
+    }
+
     private static void handle(Context c, String id) throws Exception {
         JSONObject sched = new JSONObject(Prefs.schedule(c));
         Set<String> done = Prefs.doneToday(c);
@@ -62,6 +78,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         if (Scheduler.SUMMARY.equals(id)) {
             JSONArray all = sched.optJSONArray("all");
             if (all == null) return;
+            if (!DuoCheck.user(c).isEmpty()) DuoCheck.refresh(c);
             StringBuilder names = new StringBuilder();
             int left = 0;
             for (int i = 0; i < all.length(); i++) {
@@ -69,6 +86,7 @@ public class ReminderReceiver extends BroadcastReceiver {
                 String pid = it.optString("id");
                 if (done.contains(pid)) continue;
                 if ("lichess".equals(it.optString("kind")) && lichessDone(c, new int[4])) continue;
+                if ("duolingo".equals(it.optString("kind")) && DuoCheck.doneToday(c, it.optString("lang"))) continue;
                 left++;
                 if (left <= 5) {
                     if (names.length() > 0) names.append(", ");
@@ -94,6 +112,9 @@ public class ReminderReceiver extends BroadcastReceiver {
                 if (lichessDone(c, n)) return;
                 if (n[0] + n[1] + n[2] + n[3] > 0 || !Prefs.lichessUser(c).isEmpty()) text = LichessCheck.progress(n);
             }
+            if ("duolingo".equals(it.optString("kind")) && duoDone(c, it)) return;
+            String t = tip(it);
+            if (!t.isEmpty()) text = text + "\n" + t;
             Notifier.post(c, Scheduler.codeFor(id, "n"), it.optString("name", "Practice"), text);
             return;
         }

@@ -2,6 +2,7 @@
 "use strict";
 var C = self.Core;
 var NATIVE = self.StreakNative || null; // present only inside the Android app
+var NATIVE_DUO = !!(NATIVE && typeof NATIVE.duoRefresh === "function"); // the phone itself reads Duolingo, no checker needed
 if (NATIVE) { try { document.documentElement.setAttribute("data-theme", NATIVE.isDark() ? "dark" : "light"); } catch (e) {} }
 var REMINDER_DEFAULTS = {
   "play-on-lichess": ["07:30", "09:30", "11:30"], "research": ["10:30"], "rubik-s-cube-practice": ["12:30"],
@@ -40,7 +41,7 @@ var TAB_TITLES = { today: "Today", gate: "GATE", progress: "Progress", settings:
 /* ================= state ================= */
 var state = {
   habits: [], days: {}, settings: { lichess: "", timer: null, welcomed: false },
-  ready: false, mode: "loading", tab: "today", gateTab: "cs", openSub: {}, today: C.dayKey(new Date()),
+  ready: false, mode: "loading", tab: "today", gateTab: "cs", openSub: {}, pyqDraft: {}, pyqSub: { cs: "", ec: "" }, today: C.dayKey(new Date()),
   sheet: null, lich: { busy: false, msg: "", err: "", at: 0 }, duo: { busy: false, msg: "", err: "", at: 0, since: "" }
 };
 var cube = { running: false, armed: false, start: 0, raf: 0 };
@@ -352,7 +353,7 @@ function settingsHTML() {
   h += '<div class="sec"><h2>Practices</h2><p>Changes start tomorrow</p></div><div class="group">' + state.habits.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0); }).map(function (p) {
     var arch = p.archivedFrom && p.archivedFrom <= state.today, goalNow = C.effectiveGoal(p, state.today);
     var pending = p.pending && p.pending.from > state.today ? " · changes to " + p.pending.goal + (p.kind === "timer" ? " min" : "") + " tomorrow" : "";
-    var sub = p.kind === "lichess" ? "Verified by Lichess" : p.kind === "duolingo" ? "Verified by Duolingo XP" : p.kind === "pyq" ? "Counts questions solved on the GATE tab, " + goalNow + " a day" : (p.kind === "timer" ? "Timer, " + goalNow + " min" : (p.kind === "cube" ? "Cube timer, " + goalNow + " solves" : "Counter, " + goalNow + " " + (p.unit || "items"))) + pending;
+    var sub = p.kind === "lichess" ? "Verified by Lichess" : p.kind === "duolingo" ? "Verified by Duolingo XP" : p.kind === "pyq" ? "Counts questions answered and graded on the GATE tab, " + goalNow + " a day" : (p.kind === "timer" ? "Timer, " + goalNow + " min" : (p.kind === "cube" ? "Cube timer, " + goalNow + " solves" : "Counter, " + goalNow + " " + (p.unit || "items"))) + pending;
     if (p.archivedFrom && p.archivedFrom > state.today) sub += " · archives tomorrow";
     return '<div class="row' + (arch ? " dim" : "") + '"><div class="l"><b>' + esc(p.name) + "</b><small>" + esc(sub) + '</small></div><div class="inline" style="width:auto;align-items:center">' +
       (p.kind !== "lichess" && p.kind !== "duolingo" && !arch ? '<input class="goal num" id="goal-' + esc(p.id) + '" type="number" inputmode="numeric" min="1" max="999" value="' + goalNow + '" aria-label="Target for ' + esc(p.name) + '" data-goal="' + esc(p.id) + '">' : "") +
@@ -364,6 +365,7 @@ function settingsHTML() {
     '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="add">Add practice</button></div></div>';
   h += duoSettingsHTML();
   h += remindersHTML();
+  h += backupHTML();
   h += '<div class="sec"><h2>Rules</h2></div><div class="group"><p class="help" style="padding-top:14px">A streak is a run of consecutive days a practice was completed. Streaks are calculated from completed timers, counters and Lichess results, and there is no button that sets one. Miss a day and that practice restarts at zero. The day\'s rating is the share of practices completed: <b>Good</b> from 40%, <b>Great</b> from 70%, <b>Best</b> from 90%, <b>Outstanding</b> at 100%. The flame at the top counts days rated Good or better.</p></div>';
   h += '<div class="sec"><h2>This device</h2></div><div class="group"><p class="help" style="padding-top:14px">' + (state.mode === "db" ? "Preview mode: progress is saved privately to your Claude account. Lichess checks are unavailable in this mode." : "Progress is saved on this device. Add the app to your home screen from the browser menu so it opens like any other app.") + "</p>" +
     (installEvt ? '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="install">Install app</button></div>' : "") + "</div>";
@@ -387,8 +389,29 @@ function languagesHTML() {
     return '<div class="panel" style="margin-bottom:8px"><div class="lb-row" style="border:0;padding:0 0 10px"><span class="n">' + esc(LANG_NAME[h.lang] || h.name) + '</span><span class="f num">' + FLAME + st.n + '</span><span class="s num">Best ' + C.habitBest(state, h) + " · " + C.habitTotal(state, h) + " days total</span></div>" + habitCal(h, 12) + "</div>";
   }).join("");
 }
+function backupHTML() {
+  if (state.mode === "db") return "";
+  return '<div class="sec"><h2>Backup</h2><p>Keep your streaks safe</p></div><div class="group"><div class="field"><button class="btn sec2" type="button" data-act="backup-copy">Copy backup</button></div>' +
+    '<div class="field" style="padding-top:0"><label for="restore-text">Paste a backup here to restore it</label><textarea id="restore-text" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%;border:1.5px solid var(--line);background:var(--raised);color:var(--ink);border-radius:12px;padding:10px;font-size:14px"></textarea></div>' +
+    '<div class="field" style="padding-top:0"><button class="btn' + (state.restoreArm ? "" : " sec2") + '" type="button" data-act="backup-restore">' + (state.restoreArm ? "Tap again to replace everything" : "Restore from backup") + '</button></div>' +
+    '<p class="help">Copy the backup and keep it in a note or message to yourself. Reinstalling the app, or installing an update built with a different signing key, erases the data on the phone, so copy a backup first.</p></div>';
+}
+function backupText() { return JSON.stringify({ app: "streakboard", v: 1, habits: state.habits, days: state.days, settings: state.settings }); }
+function restoreBackup(text) {
+  var o; try { o = JSON.parse(text); } catch (e) { return "That text is not a backup."; }
+  if (!o || o.app !== "streakboard" || !Array.isArray(o.habits) || !o.days || typeof o.days !== "object") return "That text is not a Streak board backup.";
+  state.habits = o.habits; state.days = o.days; state.settings = Object.assign(state.settings, o.settings || {});
+  saveLocal(); state.pyqDraft = {}; pushNative(true);
+  return "";
+}
 function duoSettingsHTML() {
   var c = state.settings.duo || {};
+  var userField = '<div class="field"><label for="duo-user">Duolingo username</label><input id="duo-user" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" placeholder="your Duolingo username" value="' + esc(c.user || "") + '"></div>';
+  if (NATIVE_DUO) {
+    return '<div class="sec"><h2>Duolingo</h2><p>' + (duoReady() ? "Connected" : "Not connected") + '</p></div><div class="group">' + userField +
+      '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="save-duo">Save and verify</button></div>' +
+      '<p class="help">This phone reads your public Duolingo profile itself, about every 15 minutes and whenever you open the app or a reminder fires. A day counts for a language when its XP goes up. Chess, Math and Music never count. Tracking starts the day you save your username, so XP earned before that is not known. If the phone is off or offline for a whole day, that day can be missed.</p></div>';
+  }
   return '<div class="sec"><h2>Duolingo</h2><p>' + (c.url ? "Connected" : "Not connected") + '</p></div><div class="group"><div class="field"><label for="duo-user">Duolingo username</label><input id="duo-user" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" placeholder="your Duolingo username" value="' + esc(c.user || "") + '"></div>' +
     '<div class="field" style="padding-top:0"><label for="duo-url">Your Duolingo checker address</label><input id="duo-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://streak-duolingo.yourname.workers.dev" value="' + esc(c.url || "") + '"></div>' +
     '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="save-duo">Save and verify</button></div>' +
@@ -399,44 +422,115 @@ function duoMessage(e) {
   if (state.mode === "db") return "This preview page is not allowed to contact your checker, so nothing can be verified here. Open the installed app.";
   return "Could not reach your Duolingo checker. Check the address and your connection.";
 }
+function duoReady() { var c = state.settings.duo; return !!(c && c.user && (NATIVE_DUO || c.url)); }
+function applyDuoData(data) {
+  var before = snap();
+  Object.keys(LANG_NAME).forEach(function (lang) {
+    var dates = (data.days && data.days[lang]) || [], set = {};
+    dates.forEach(function (k) { set[k] = 1; });
+    for (var i = 0; i < 14; i++) { // the last two weeks are rewritten from the checker every time
+      var k = C.shift(state.today, -i), d0 = state.days[k], had = !!(d0 && d0.duo && d0.duo[lang]);
+      if (set[k] && !had) { var d1 = getDay(k); d1.duo = d1.duo || {}; d1.duo[lang] = true; commitDay(k); }
+      else if (!set[k] && had) { delete d0.duo[lang]; commitDay(k); }
+    }
+    dates.forEach(function (k) {
+      if (C.keyNum(k) < C.keyNum(state.today) - 13 && !(state.days[k] && state.days[k].duo && state.days[k].duo[lang])) { var d2 = getDay(k); d2.duo = d2.duo || {}; d2.duo[lang] = true; commitDay(k); }
+    });
+  });
+  state.duo.at = Date.now(); state.duo.since = data.since || ""; state.duo.xp = data.xp || {}; state.duo.msg = "Checked with Duolingo just now.";
+  celebrate(before);
+}
+self.onDuoNative = function () { // called by the Android app when its own Duolingo check finishes
+  try {
+    var data = JSON.parse(NATIVE.duoData() || "{}");
+    if (data.err) state.duo.err = data.err; else applyDuoData(data);
+  } catch (e) { state.duo.err = "Could not read the Duolingo result."; }
+  state.duo.busy = false; renderAll();
+};
 function verifyDuolingo() {
   var cfg = state.settings.duo;
+  if (NATIVE_DUO) {
+    if (!cfg || !cfg.user || state.duo.busy) return Promise.resolve();
+    state.duo.busy = true; state.duo.err = ""; state.duo.msg = ""; renderAll();
+    try { NATIVE.duoSetUser(cfg.user); NATIVE.duoRefresh(); } catch (e) { state.duo.busy = false; state.duo.err = "The app could not start the Duolingo check."; renderAll(); }
+    setTimeout(function () { if (state.duo.busy) { state.duo.busy = false; state.duo.err = "Duolingo did not answer. Check your connection."; renderAll(); } }, 30000);
+    return Promise.resolve();
+  }
   if (!cfg || !cfg.url || !cfg.user || state.duo.busy) return Promise.resolve();
-  var before = snap(); state.duo.busy = true; state.duo.err = ""; state.duo.msg = ""; renderAll();
+  state.duo.busy = true; state.duo.err = ""; state.duo.msg = ""; renderAll();
   var url = cfg.url.replace(/\/+$/, "") + "/api/days?user=" + encodeURIComponent(cfg.user);
   return fetch(url).then(function (r) {
     if (r.ok) return r.json();
     return r.json().catch(function () { return {}; }).then(function (j) { var e = new Error(j.error || ("Your checker answered " + r.status)); e.duo = true; throw e; });
-  }).then(function (data) {
-    Object.keys(LANG_NAME).forEach(function (lang) {
-      var dates = (data.days && data.days[lang]) || [], set = {};
-      dates.forEach(function (k) { set[k] = 1; });
-      for (var i = 0; i < 14; i++) { // the last two weeks are rewritten from the checker every time
-        var k = C.shift(state.today, -i), d0 = state.days[k], had = !!(d0 && d0.duo && d0.duo[lang]);
-        if (set[k] && !had) { var d1 = getDay(k); d1.duo = d1.duo || {}; d1.duo[lang] = true; commitDay(k); }
-        else if (!set[k] && had) { delete d0.duo[lang]; commitDay(k); }
-      }
-      dates.forEach(function (k) {
-        if (C.keyNum(k) < C.keyNum(state.today) - 13 && !(state.days[k] && state.days[k].duo && state.days[k].duo[lang])) { var d2 = getDay(k); d2.duo = d2.duo || {}; d2.duo[lang] = true; commitDay(k); }
-      });
-    });
-    state.duo.at = Date.now(); state.duo.since = data.since || ""; state.duo.msg = "Checked with Duolingo just now.";
-    celebrate(before);
+  }).then(function (data) { applyDuoData(data);
   }).catch(function (e) { state.duo.err = duoMessage(e); }).then(function () { state.duo.busy = false; renderAll(); });
 }
 
 /* ---- GATE tab ---- */
 var PAPER_NAME = { cs: "Computer Science (CS)", ec: "Electronics and Communication (EC)" };
-function pyqMark(paper, id, right) {
-  var before = snap(), d = getDay(state.today), pyq = d.pyq = d.pyq || {}, m = pyq[paper] = pyq[paper] || {};
-  if (right) { if (m[id]) m[id] = m[id] === "c" ? "d" : "c"; }
-  else if (m[id]) delete m[id]; else m[id] = "d";
+var PQ = self.Pyq;
+var SUBJ_NAME = { ga: "General Aptitude" };
+function subjName(track, id) {
+  if (SUBJ_NAME[id]) return SUBJ_NAME[id];
+  var list = self.GateData.SYLLABUS_DATA[track] || [];
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].name;
+  return id;
+}
+function pyqEntry(d, track, id) { var e = d && d.pyq && d.pyq[track] && d.pyq[track][id]; return e && typeof e === "object" ? e : null; }
+function pyqCount(d) {
+  var n = 0; ["cs", "ec"].forEach(function (t) { var m = d && d.pyq && d.pyq[t]; if (m) Object.keys(m).forEach(function (id) { if (m[id] && typeof m[id] === "object") n++; }); });
+  return n;
+}
+function pyqSeen(track) { // questions already answered on an earlier day
+  var seen = {};
+  Object.keys(state.days).forEach(function (k) {
+    if (k >= state.today) return;
+    var m = state.days[k] && state.days[k].pyq && state.days[k].pyq[track];
+    if (m) Object.keys(m).forEach(function (id) { if (m[id] && typeof m[id] === "object") seen[id] = 1; });
+  });
+  return seen;
+}
+function pyqPick(id, v) {
+  var q = PQ.byId(id); if (!q || pyqEntry(today(), q.t, id)) return;
+  if (q.k === "MSQ") {
+    var cur = (state.pyqDraft[id] || []).slice(), i = cur.indexOf(v);
+    if (i >= 0) cur.splice(i, 1); else cur.push(v);
+    state.pyqDraft[id] = cur.sort();
+  } else state.pyqDraft[id] = v;
+  renderAll();
+}
+/* A question counts only after you answer it here and it is graded against the official key. Answers cannot be changed afterwards. */
+function pyqSubmit(id) {
+  var q = PQ.byId(id); if (!q) return;
+  var d0 = today(); if (pyqEntry(d0, q.t, id)) return;
+  var ans = state.pyqDraft[id];
+  if (q.k === "NAT") { var inp = $("pq-n-" + id); if (inp) ans = inp.value; }
+  if (!PQ.hasAnswer(q, ans)) { toast(q.k === "NAT" ? "Type your answer first" : "Choose your answer first"); return; }
+  var before = snap(), d = getDay(state.today), pyq = d.pyq = d.pyq || {}, m = pyq[q.t] = pyq[q.t] || {};
+  m[id] = { a: Array.isArray(ans) ? ans.slice() : String(ans), ok: PQ.grade(q, ans) };
+  delete state.pyqDraft[id];
   var pyqHabit = state.habits.filter(function (h) { return h.kind === "pyq"; })[0];
-  if (pyqHabit) {
-    lockGoal(pyqHabit, d, state.today);
-    d.progress[pyqHabit.id] = Object.keys(pyq.cs || {}).length + Object.keys(pyq.ec || {}).length;
+  if (pyqHabit) { lockGoal(pyqHabit, d, state.today); d.progress[pyqHabit.id] = pyqCount(d); }
+  commitDay(state.today); vibe(m[id].ok ? 15 : [10, 40, 10]); celebrate(before); renderAll();
+}
+function pqCard(q) {
+  var e = pyqEntry(today(), q.t, q.id), draft = state.pyqDraft[q.id];
+  var label = "GATE " + q.y + " " + q.s + " · Q" + q.q, key = "pq-" + q.id;
+  var badge = q.k === "MSQ" ? "Select all that apply" : (q.k === "NAT" ? "Numerical answer" : "Single answer");
+  var st = e ? (e.ok ? '<span class="pqs ok">Correct</span>' : '<span class="pqs bad">Not correct</span>') : '<span class="pqs">Open</span>';
+  var h = '<details class="pq" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + '><summary><span class="pqt"><b>' + esc(label) + '</b><small>' + esc(subjName(q.t, q.u)) + " · " + badge + " · " + q.m + (q.m > 1 ? " marks" : " mark") + "</small></span>" + st + "</summary>";
+  if (state.openSub[key]) h += '<div class="pqwrap"><img class="pqimg" src="pyq/' + q.id + '.png" alt="' + esc(label) + '"></div><p class="note" style="margin:0 0 8px">Swipe sideways if the question is wider than the screen.</p>';
+  if (e) {
+    h += '<div class="pqr ' + (e.ok ? "ok" : "bad") + '"><b>' + (e.ok ? "Correct" : "Not correct") + "</b> · You answered " + esc(Array.isArray(e.a) ? e.a.join(", ") : e.a) + (e.ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div>";
+  } else if (state.openSub[key]) {
+    if (q.k === "NAT") h += '<div class="pqa"><input id="pq-n-' + q.id + '" class="pqn" type="text" inputmode="decimal" autocomplete="off" placeholder="Your answer" value="' + esc(draft || "") + '" data-pq-n="' + q.id + '"></div>';
+    else h += '<div class="pqa">' + ["A", "B", "C", "D"].map(function (o) {
+      var on = q.k === "MSQ" ? (draft || []).indexOf(o) >= 0 : draft === o;
+      return '<button type="button" class="pqo' + (on ? " on" : "") + '" data-act="pq-pick" data-id="' + q.id + '" data-v="' + o + '" aria-pressed="' + on + '">' + o + "</button>";
+    }).join("") + "</div>";
+    h += '<div class="btnrow" style="margin-top:10px"><button type="button" class="btn" data-act="pq-submit" data-id="' + q.id + '">Check my answer</button></div><p class="note" style="margin:8px 0 0">Once checked, the answer is locked and the question counts.</p>';
   }
-  commitDay(state.today); vibe(10); celebrate(before); renderAll();
+  return h + "</details>";
 }
 function gateHTML() {
   var G = self.GateData, paper = state.gateTab, d = today(), st = (d && d.pyq && d.pyq[paper]) || {};
@@ -445,17 +539,18 @@ function gateHTML() {
     return '<button type="button" class="' + (p === paper ? "on" : "") + '" data-act="gate-paper" data-p="' + p + '" aria-pressed="' + (p === paper) + '">' + p.toUpperCase() + "</button>";
   }).join("") + "</div>";
 
-  var picks = G.pickPyqs(paper, state.today), solved = picks.filter(function (x) { return st[x.id]; }).length;
-  var right = picks.filter(function (x) { return st[x.id] === "c"; }).length;
-  h += '<div class="sec"><h2>Today\'s PYQs</h2><p class="num">' + solved + " of " + picks.length + " solved" + (solved ? " · " + right + " right" : "") + "</p></div><div class=\"panel\">";
-  h += picks.map(function (x) {
-    var s = st[x.id];
-    return '<div class="pyq' + (s ? " on" : "") + '"><div class="l"><b>GATE ' + x.year + " · " + esc(x.set) + '</b><span class="s">Question ' + x.q + '</span></div>' +
-      '<a class="lnk" href="' + x.qp + '" target="_blank" rel="noopener">Paper</a><a class="lnk" href="' + x.key + '" target="_blank" rel="noopener">Key</a>' +
-      '<button type="button" class="mk' + (s ? " on" : "") + '" data-act="pyq-done" data-p="' + paper + '" data-id="' + x.id + '" aria-pressed="' + !!s + '" aria-label="Solved question ' + x.q + " of " + x.year + '">' + (s ? "Solved" : "Solve") + "</button>" +
-      '<button type="button" class="mk' + (s === "c" ? " good" : "") + '" data-act="pyq-right" data-p="' + paper + '" data-id="' + x.id + '"' + (s ? "" : " disabled") + ' aria-pressed="' + (s === "c") + '">Right</button></div>';
-  }).join("");
-  h += '<p class="note" style="margin-top:12px">Questions come from the core section, Q11 to Q65, of the 2021 to 2026 papers on the official site. Open the paper, solve it, check the key, then mark it here. Marks are self-reported. 2019 and 2020 are not on the official page, only in its bulk archive.</p></div>';
+  var picks = PQ.dailySet(paper, state.today, pyqSeen(paper));
+  var done = picks.filter(function (x) { return pyqEntry(d, paper, x.id); }), right = done.filter(function (x) { return pyqEntry(d, paper, x.id).ok; }).length;
+  h += '<div class="sec"><h2>Today\'s ' + paper.toUpperCase() + ' questions</h2><p class="num">' + done.length + " of " + picks.length + " answered" + (done.length ? " · " + right + " correct" : "") + "</p></div><div class=\"panel\">";
+  h += picks.map(pqCard).join("");
+  h += '<p class="note" style="margin-top:12px">Real questions from the official GATE papers, checked against the official answer keys: 5 select-all, 4 single answer and 1 numerical a day, new ones first. Years in the app so far: ' + PQ.years(paper) + ".</p></div>";
+
+  var sc = PQ.subjects(paper), sel = state.pyqSub[paper];
+  h += '<div class="sec"><h2>Practice by subject</h2><p>5 questions, graded, they count too</p></div><div class="panel"><div class="chips">' + Object.keys(sc).sort().map(function (u) {
+    return '<button type="button" class="chip' + (sel === u ? " ok" : "") + '" data-act="pq-sub" data-p="' + paper + '" data-u="' + u + '" aria-pressed="' + (sel === u) + '">' + esc(subjName(paper, u)) + " (" + sc[u] + ")</button>";
+  }).join("") + "</div>";
+  if (sel && sc[sel]) h += '<div style="margin-top:10px">' + PQ.subjectSet(paper, sel, state.today, pyqSeen(paper)).map(pqCard).join("") + "</div>";
+  h += "</div>";
 
   var sug = G.suggest(paper, gs, C.keyNum(state.today), 3);
   h += '<div class="sec"><h2>Suggested concepts</h2><p>Weakest subjects first</p></div><div class="panel">';
@@ -487,13 +582,14 @@ function factsHTML(h) {
   var st = C.habitStreak(state, h);
   return '<div class="facts"><div class="fact"><b class="num">' + st.n + "</b><small>Streak</small></div><div class=\"fact\"><b class=\"num\">" + C.habitBest(state, h) + "</b><small>Best</small></div><div class=\"fact\"><b class=\"num\">" + C.habitTotal(state, h) + "</b><small>Days total</small></div></div>";
 }
-function sheetBody(h) {
+function sheetBody(h) { return sheetBody0(h) + learnHTML(h); }
+function sheetBody0(h) {
   var d = today(), k = state.today, done = C.isDone(h, d, k), g = C.goalOf(h, d, k);
   if (h.kind === "duolingo") {
     var du = state.duo, cfgd = state.settings.duo || {}, ln = LANG_NAME[h.lang];
-    var dmsg = du.busy ? "Checking with Duolingo…" : (du.err || du.msg || (done ? "Verified: you earned XP in " + ln + " today." : "No XP in " + ln + " yet today."));
+    var dmsg = du.busy ? "Checking with Duolingo…" : (du.err || du.msg || (done ? "Verified: you earned XP in " + ln + " today" + (((du.xp || {})[h.lang] || {})[k] ? " (+" + du.xp[h.lang][k] + " XP)" : "") + "." : "No XP in " + ln + " yet today."));
     return '<div class="status ' + (du.err ? "err" : (done ? "ok" : "")) + '" style="margin-top:16px">' + esc(dmsg) + "</div>" +
-      (cfgd.url ? '<div class="btnrow"><button type="button" class="btn" data-act="verify-duo"' + (du.busy ? " disabled" : "") + ">" + (du.busy ? "Checking…" : "Verify now") + "</button></div>"
+      (duoReady() ? '<div class="btnrow"><button type="button" class="btn" data-act="verify-duo"' + (du.busy ? " disabled" : "") + ">" + (du.busy ? "Checking…" : "Verify now") + "</button></div>"
         : '<p class="note">Connect Duolingo in Settings first.</p>') +
       '<div class="sec" style="margin:18px 0 8px"><h2 style="font-size:18px">Last 12 weeks</h2><p>' + (du.since ? "Tracking since " + esc(du.since) : "") + "</p></div><div class=\"panel\">" + habitCal(h, 12) + "</div>" +
       '<p class="note">Counts only XP earned in the ' + ln + " course. Chess, Math, Music and your other languages never count." + "</p>" + factsHTML(h);
@@ -507,8 +603,8 @@ function sheetBody(h) {
   if (h.kind === "pyq") {
     var pn = C.progressOf(h, d);
     return dialHTML(Math.min(1, pn / g), pn, "of " + g + " questions", done) +
-      '<div class="btnrow"><button type="button" class="btn" data-act="goto-gate">Open today\'s PYQs</button></div>' +
-      '<p class="note">Solve 10 CS and 10 EC questions from the GATE tab. Each one you mark solved there counts here.</p>' + factsHTML(h);
+      '<div class="btnrow"><button type="button" class="btn" data-act="goto-gate">Open today\'s questions</button></div>' +
+      '<p class="note">Answer 10 CS and 10 EC official questions on the GATE tab. A question counts only after you answer it and it is checked against the official key.</p>' + factsHTML(h);
   }
   if (h.kind === "count") {
     var n = C.progressOf(h, d);
@@ -626,8 +722,9 @@ document.addEventListener("click", function (e) {
   else if (act === "verify") verifyLichess(false);
   else if (act === "verify-duo") verifyDuolingo();
   else if (act === "save-duo") {
-    var du = ($("duo-user").value || "").trim(), ur = ($("duo-url").value || "").trim();
+    var du = ($("duo-user").value || "").trim(), ur = ($("duo-url") ? $("duo-url").value : "").trim();
     if (!du) { toast("Enter your Duolingo username"); return; }
+    if (NATIVE_DUO) { state.settings.duo = { user: du, url: "" }; persistSettings(); verifyDuolingo(); return; }
     if (!/^https:\/\/[^\s]+$/.test(ur)) { toast("The checker address must start with https://"); return; }
     state.settings.duo = { user: du, url: ur }; persistSettings(); verifyDuolingo();
   }
@@ -645,9 +742,24 @@ document.addEventListener("click", function (e) {
   else if (act === "topic") {
     var gp = b.getAttribute("data-p"), gk = b.getAttribute("data-k"), gs = state.settings.gate || (state.settings.gate = { cs: {}, ec: {} });
     gs[gp] = gs[gp] || {}; if (gs[gp][gk]) delete gs[gp][gk]; else gs[gp][gk] = true;
-    persistSettings(); renderAll();
+    persistSettings(); pushNative(false); renderAll();
   }
-  else if (act === "pyq-done" || act === "pyq-right") pyqMark(b.getAttribute("data-p"), id, act === "pyq-right");
+  else if (act === "backup-copy") {
+    var bt = backupText();
+    try { navigator.clipboard.writeText(bt).then(function () { toast("Backup copied. Paste it somewhere safe."); }, function () { $("restore-text").value = bt; toast("Select the text and copy it"); }); }
+    catch (e2) { $("restore-text").value = bt; toast("Select the text and copy it"); }
+  }
+  else if (act === "backup-restore") {
+    var rt = ($("restore-text").value || "").trim();
+    if (!rt) { toast("Paste your backup first"); return; }
+    if (!state.restoreArm) { state.restoreArm = true; renderAll(); $("restore-text").value = rt; return; }
+    var msg = restoreBackup(rt); state.restoreArm = false;
+    if (msg) toast(msg); else toast("Backup restored");
+    renderAll();
+  }
+  else if (act === "pq-pick") pyqPick(id, b.getAttribute("data-v"));
+  else if (act === "pq-submit") pyqSubmit(id);
+  else if (act === "pq-sub") { var pp = b.getAttribute("data-p"), uu = b.getAttribute("data-u"); state.pyqSub[pp] = state.pyqSub[pp] === uu ? "" : uu; renderAll(); }
   else if (act === "install" && installEvt) { installEvt.prompt(); installEvt = null; }
   else if (act === "add-time" && h) {
     var tv = ($("rt-" + id) || {}).value || "";
@@ -659,6 +771,7 @@ document.addEventListener("click", function (e) {
   else if (act === "allow-notify" && NATIVE) { NATIVE.requestPermission(); setTimeout(function () { renderAll(); }, 1500); }
   else if (act === "test-notify" && NATIVE) { NATIVE.test(); toast("Test notification sent"); }
 });
+document.addEventListener("input", function (e) { var n = e.target.getAttribute && e.target.getAttribute("data-pq-n"); if (n) state.pyqDraft[n] = e.target.value; });
 document.addEventListener("change", function (e) {
   if (e.target.id === "summary-time") { state.settings.summaryAt = /^\d\d:\d\d$/.test(e.target.value) ? e.target.value : ""; persistSettings(); pushNative(true); toast(state.settings.summaryAt ? "Daily check set for " + state.settings.summaryAt : "Daily check turned off"); return; }
   var g = e.target.getAttribute && e.target.getAttribute("data-goal"); if (!g) return;
@@ -667,7 +780,7 @@ document.addEventListener("change", function (e) {
   h.pending = { goal: v, from: C.shift(state.today, 1) }; persistHabit(h); toast("New target starts tomorrow"); renderAll();
 });
 document.addEventListener("keydown", function (e) { if (e.key === "Escape" && state.sheet) closeSheet(); });
-document.addEventListener("toggle", function (e) { var k = e.target && e.target.getAttribute && e.target.getAttribute("data-sub"); if (k) state.openSub[k] = e.target.open; }, true);
+document.addEventListener("toggle", function (e) { var k = e.target && e.target.getAttribute && e.target.getAttribute("data-sub"); if (k) { var was = !!state.openSub[k]; state.openSub[k] = e.target.open; if (/^pq-/.test(k) && was !== e.target.open) renderAll(); } }, true);
 function addPractice() {
   var name = ($("new-name").value || "").trim(), kind = $("new-kind").value, goal = Math.max(1, Math.min(999, Math.round(+$("new-goal").value || 30)));
   if (!name) { toast("Give the practice a name"); return; }
@@ -688,9 +801,36 @@ function noteLine(h) {
   if (h.kind === "lichess") return "Win 2 bullet, 1 blitz, 1 rapid and 1 classical (rated)";
   if (h.kind === "duolingo") return "Earn XP in " + LANG_NAME[h.lang] + " on Duolingo";
   if (h.kind === "pyq") return "Solve today's GATE PYQs";
+  if (h.id === "read-a-book") return "Read " + g + " min: Atomic Habits or Zero to One";
   if (h.kind === "timer") return "Start your " + g + " min timer";
   if (h.kind === "cube") return "Time " + g + " solves";
   return "Log " + g + " " + (h.unit || "items");
+}
+/* one new thing to learn per practice, a different one each day */
+function learnTips(h) {
+  var GD = self.GateData, out = [];
+  if (h.id === "gate-cs-preparation" || h.id === "gate-ec-preparation") {
+    var track = h.id === "gate-cs-preparation" ? "cs" : "ec", gs = (state.settings.gate && state.settings.gate[track]) || {};
+    (GD.SYLLABUS_DATA[track] || []).forEach(function (sub) {
+      sub.topics.forEach(function (t, j) { if (!gs[sub.id + ":" + j] && out.length < 30) out.push(t + " (" + sub.name + ")"); });
+    });
+    if (!out.length) out.push("Revise your weakest subject and solve its practice questions");
+    return out;
+  }
+  if (h.kind === "pyq") {
+    var seen = {}, list = [];
+    ["cs", "ec"].forEach(function (t) { Object.keys(PQ.subjects(t)).forEach(function (u) { var n = subjName(t, u) + " (" + t.toUpperCase() + ")"; if (!seen[n]) { seen[n] = 1; list.push("Revise " + n + ", then do its 5 practice questions"); } }); });
+    return list;
+  }
+  return self.Tips ? self.Tips.forHabit(h) : [];
+}
+function learnToday(h) {
+  var list = learnTips(h); if (!list.length) return "";
+  return list[C.keyNum(state.today) % list.length];
+}
+function learnHTML(h) {
+  var t = learnToday(h);
+  return t ? '<div class="panel" style="margin-top:16px"><div class="eyebrow">Learn today</div><p style="margin:6px 0 0">' + esc(t) + "</p></div>" : "";
 }
 var pushT = 0;
 function pushNative(now) {
@@ -701,8 +841,8 @@ function pushNative(now) {
       var d = today(), act = activeHabits();
       NATIVE.setSchedule(JSON.stringify({
         summary: summaryAt(),
-        all: act.map(function (h) { return { id: h.id, name: h.name, kind: h.kind }; }),
-        items: act.map(function (h) { return { id: h.id, name: h.name, kind: h.kind, line: noteLine(h), times: timesFor(h) }; }).filter(function (i) { return i.times.length; })
+        all: act.map(function (h) { return { id: h.id, name: h.name, kind: h.kind, lang: h.lang || "" }; }),
+        items: act.map(function (h) { return { id: h.id, name: h.name, kind: h.kind, lang: h.lang || "", line: noteLine(h), tips: learnTips(h).map(function (x) { return "Learn today: " + x; }), times: timesFor(h) }; }).filter(function (i) { return i.times.length; })
       }));
       NATIVE.sync(JSON.stringify({
         today: state.today, lichess: state.settings.lichess || "",
@@ -737,13 +877,13 @@ self.onNativeBack = function () {
 
 /* ================= boot ================= */
 function autoVerify() {
-  if (state.ready && state.settings.duo && state.settings.duo.url && state.mode !== "db" && !state.duo.busy && Date.now() - state.duo.at > 300000) verifyDuolingo();
+  if (state.ready && duoReady() && (NATIVE_DUO || state.mode !== "db") && !state.duo.busy && Date.now() - state.duo.at > 300000) verifyDuolingo();
   if (state.ready && state.settings.lichess && state.mode !== "db" && !state.lich.busy && Date.now() - state.lich.at > 120000) verifyLichess(false);
 }
 function resumeThings() {
   if (runTimer()) keepAwake(true);
   if (state.settings.lichess && state.mode !== "db") verifyLichess(false);
-  if (state.settings.duo && state.settings.duo.url && state.mode !== "db") verifyDuolingo();
+  if (duoReady() && (NATIVE_DUO || state.mode !== "db")) verifyDuolingo();
 }
 setInterval(tick, 1000);
 setInterval(autoVerify, 60000);
