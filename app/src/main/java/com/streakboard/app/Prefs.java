@@ -28,6 +28,8 @@ final class Prefs {
     static void saveSchedule(Context c, String json) { p(c).edit().putString("schedule", json).apply(); }
     static void saveSync(Context c, String json) { p(c).edit().putString("sync", json).apply(); }
 
+    static JSONObject syncJson(Context c) { return sync(c); }
+
     private static JSONObject sync(Context c) {
         try { return new JSONObject(p(c).getString("sync", "{}")); } catch (Exception e) { return new JSONObject(); }
     }

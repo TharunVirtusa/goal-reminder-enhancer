@@ -32,6 +32,17 @@ public class NativeBridge {
     }
 
     @JavascriptInterface
+    public boolean shortsOn() {
+        String en = android.provider.Settings.Secure.getString(app.getContentResolver(), android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        return en != null && en.contains(app.getPackageName() + "/" + ShortsBlocker.class.getName());
+    }
+
+    @JavascriptInterface
+    public void shortsSetup() {
+        app.startActivity(new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    @JavascriptInterface
     public boolean canNotify() { return Notifier.allowed(app); }
 
     @JavascriptInterface

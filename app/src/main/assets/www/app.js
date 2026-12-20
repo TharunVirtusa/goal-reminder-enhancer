@@ -402,6 +402,7 @@ function settingsHTML() {
     '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="add">Add practice</button></div></div>';
   h += duoSettingsHTML() + addLanguageHTML();
   h += remindersHTML();
+  h += shortsHTML();
   h += backupHTML();
   h += '<div class="sec"><h2>Rules</h2></div><div class="group"><p class="help" style="padding-top:14px">A streak is a run of consecutive days a practice was completed. Streaks are calculated from completed timers, counters and Lichess results, and there is no button that sets one. Miss a day and that practice restarts at zero. The day\'s rating is the share of practices completed: <b>Good</b> from 40%, <b>Great</b> from 70%, <b>Best</b> from 90%, <b>Outstanding</b> at 100%. The flame at the top counts days rated Good or better.</p></div>';
   h += '<div class="sec"><h2>This device</h2></div><div class="group"><p class="help" style="padding-top:14px">' + (state.mode === "db" ? "Preview mode: progress is saved privately to your Claude account. Lichess checks are unavailable in this mode." : "Progress is saved on this device. Add the app to your home screen from the browser menu so it opens like any other app.") + "</p>" +
@@ -460,6 +461,11 @@ function languagesHTML() {
     var st = C.habitStreak(state, h);
     return '<div class="panel" style="margin-bottom:8px"><div class="lb-row" style="border:0;padding:0 0 10px"><span class="n">' + esc(langName(h)) + '</span><span class="f num">' + FLAME + st.n + '</span><span class="s num">Best ' + C.habitBest(state, h) + " · " + C.habitTotal(state, h) + " days total</span></div>" + habitCal(h, 12) + "</div>";
   }).join("");
+}
+function shortsHTML() {
+  if (!(NATIVE && typeof NATIVE.shortsSetup === "function")) return "";
+  var on = false; try { on = NATIVE.shortsOn(); } catch (e) {}
+  return '<div class="sec"><h2>YouTube Shorts blocker</h2><p>' + (on ? "On" : "Off") + '</p></div><div class="group"><div class="field"><p class="note" style="margin:0 0 10px">When Shorts opens in the YouTube app, it is closed and your goals for today are shown instead. ' + (on ? "The blocker is on." : "Turn on Skill Reminder under Accessibility, then Installed apps. Android asks you to confirm.") + '</p><button class="btn sec2" type="button" data-act="shorts-setup">' + (on ? "Open accessibility settings" : "Turn on the blocker") + "</button></div></div>";
 }
 function backupHTML() {
   if (state.mode === "db") return "";
@@ -736,11 +742,16 @@ function gateHTML() {
   }).join("") + "</div>";
   h += planHTML(paper);
 
-  var picks = PQ.dailySet(paper, state.today, pyqSeen(paper));
+  var pl = gatePlan(paper), fs = null, rv = [];
+  if (pl.phase === "learn" && pl.today) { fs = pl.today.sub; rv = LN.ORDER[paper].slice(0, LN.ORDER[paper].indexOf(fs)); }
+  else if (pl.phase === "final" && pl.final) { fs = pl.final.sub; rv = LN.ORDER[paper].filter(function (s) { return s !== fs; }); }
+  var picks, groups;
+  if (fs) { var ps = PQ.planSet(paper, state.today, pyqSeen(paper), fs, rv); picks = ps.focus.concat(ps.rev); groups = [["Today: " + subjName(paper, fs), ps.focus], ["Revision of earlier subjects", ps.rev]]; }
+  else { picks = PQ.dailySet(paper, state.today, pyqSeen(paper)); groups = [["", picks]]; }
   var done = picks.filter(function (x) { return pyqEntry(d, paper, x.id); }), right = done.filter(function (x) { return pyqEntry(d, paper, x.id).ok; }).length;
   h += '<div class="sec"><h2>Daily ' + paper.toUpperCase() + ' questions</h2><p class="num">' + done.length + " of " + picks.length + " answered" + (done.length ? " · " + right + " correct" : "") + "</p></div><div class=\"panel\">";
-  h += picks.map(pqCard).join("");
-  h += '<p class="note" style="margin-top:12px">Real questions from the official GATE papers, checked against the official answer keys: 5 select-all, 4 single answer and 1 numerical a day, new ones first. Years in the app so far: ' + PQ.years(paper) + ".</p></div>";
+  groups.forEach(function (g) { if (g[1].length) h += (g[0] ? '<div class="phead"><b>' + esc(g[0]) + "</b><span>" + g[1].length + " questions</span></div>" : "") + g[1].map(pqCard).join(""); });
+  h += '<p class="note" style="margin-top:12px">' + (fs ? "Each day follows your plan: 7 official questions from the subject you are studying, then 3 from earlier subjects so nothing fades. " : "") + 'Real questions from the official GATE papers, checked against the official answer keys, new ones first. Years in the app so far: ' + PQ.years(paper) + ".</p></div>";
 
   var sc = PQ.subjects(paper), sel = state.pyqSub[paper];
   h += '<div class="sec"><h2>Practice by subject</h2><p>5 questions, graded, they count too</p></div><div class="panel"><div class="chips">' + Object.keys(sc).sort().map(function (u) {
@@ -944,6 +955,7 @@ document.addEventListener("click", function (e) {
     ideas().push({ k: state.today, t: it }); if (ideas().length > 300) ideas().shift(); persistSettings(); toast("Idea saved"); renderSheet();
   }
   else if (act === "idea-del") { ideas().splice(+b.getAttribute("data-i"), 1); persistSettings(); renderSheet(); }
+  else if (act === "shorts-setup") { try { NATIVE.shortsSetup(); } catch (e) {} }
   else if (act === "add-lang") {
     var sel = $("new-lang").value, code = sel, nm = LANG_CATALOG[sel];
     if (sel === "_other") { code = ($("new-lang-code").value || "").trim().toLowerCase(); nm = ($("new-lang-name").value || "").trim(); if (!/^[a-z]{2,3}$/.test(code) || !nm) { toast("Enter a 2 or 3 letter code and a name"); return; } }
@@ -1061,6 +1073,8 @@ function pushNative(now) {
       }));
       NATIVE.sync(JSON.stringify({
         today: state.today, lichess: state.settings.lichess || "",
+        goals: act.map(function (h) { return { n: h.name, d: C.isDone(h, d, state.today) }; }),
+        lines: ["cs", "ec"].map(function (t) { var p = gatePlan(t), s = p.phase === "learn" && p.today ? p.today.sub : (p.phase === "final" && p.final ? p.final.sub : ""); return "GATE " + t.toUpperCase() + ": " + Math.max(0, p.daysLeft) + " days left" + (s ? " · today " + subjName(t, s) : ""); }),
         done: act.filter(function (h) { return C.isDone(h, d, state.today); }).map(function (h) { return h.id; })
       }));
     } catch (e) {}
