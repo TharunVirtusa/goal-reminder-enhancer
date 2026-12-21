@@ -179,16 +179,18 @@ function liveSecs(h) {
 }
 function startTimer(h) {
   if (runTimer(h.id)) return;
+  if (secsOn(state.today) >= DAY_CAP) { toast("17 hours are already logged today. Rest."); return; }
   if (runTimers().length >= MAX_SESSIONS) { toast("Two sessions are already running. Pause one first."); return; }
   var d = getDay(state.today); lockGoal(h, d, state.today); commitDay(state.today);
-  runTimers().push({ id: h.id, key: state.today, startedAt: Date.now() });
+  wallFlush(); runTimers().push({ id: h.id, key: state.today, startedAt: Date.now() }); if (!state.settings.wallAt) state.settings.wallAt = Date.now();
   persistSettings(); keepAwake(true); vibe(15); renderAll();
 }
 function pauseTimer(id, silent) {
   var t = runTimer(id); if (!t) return;
+  wallFlush();
   var before = snap(), d = getDay(t.key);
   d.progress[t.id] = (d.progress[t.id] || 0) + Math.floor((Date.now() - t.startedAt) / 1000);
-  state.settings.timers = runTimers().filter(function (x) { return x !== t; });
+  state.settings.timers = runTimers().filter(function (x) { return x !== t; }); if (!state.settings.timers.length) state.settings.wallAt = 0;
   commitDay(t.key); persistSettings(); if (!state.settings.timers.length) keepAwake(false);
   if (!silent) { celebrate(before); renderAll(); }
 }
@@ -358,10 +360,39 @@ function cardHTML(h) {
     (chips || '<span class="meter"><i data-meter="' + esc(h.id) + '" style="width:' + Math.round(frac * 100) + '%"></i></span>') + "</span>" +
     '<span class="flame ' + cls + '">' + FLAME + '<b class="num">' + st.n + "</b><small>" + (cls === "risk" ? "at risk" : (st.n === 1 ? "day" : "days")) + "</small></span></button>";
 }
+var DAY_CAP = 17 * 3600; // most hours a day can hold: the rest is sleep and meals
+function timerHabits() { return activeHabits().filter(function (h) { return h.kind === "timer"; }); }
+function wallPend() { var s = state.settings; return runTimers().length && s.wallAt ? Math.max(0, Math.floor((Date.now() - s.wallAt) / 1000)) : 0; }
+function wallFlush() { // real elapsed time counts once, even when two sessions overlap
+  var s = state.settings, ts = runTimers();
+  if (!ts.length) { s.wallAt = 0; return; }
+  if (!s.wallAt) { s.wallAt = Date.now(); return; }
+  var sec = Math.floor((Date.now() - s.wallAt) / 1000);
+  if (sec > 0) { var d = getDay(ts[0].key); d.wall = (d.wall || 0) + sec; s.wallAt += sec * 1000; }
+}
+function secsOn(k) {
+  var d = dayOf(k); if (!d) return 0;
+  var per = timerHabits().map(function (h) { return k === state.today ? liveSecs(h) : C.progressOf(h, d); }), sum = per.reduce(function (s, x) { return s + x; }, 0), big = Math.max.apply(null, per.concat([0]));
+  if (d.wall == null && !(k === state.today && runTimers().length)) return sum;
+  return Math.min(sum, Math.max(big, (d.wall || 0) + (k === state.today ? wallPend() : 0)));
+}
+function hm(sec) { var m = Math.round(sec / 60); return Math.floor(m / 60) + " h " + C.pad(m % 60) + " m"; }
+function timeHTML(compact) {
+  var tot = secsOn(state.today), pct = Math.min(100, Math.round(tot / DAY_CAP * 100)), planned = timerHabits().reduce(function (s, h) { return s + h.goal * 60; }, 0);
+  var h = '<div class="sec"><h2>Time today</h2><p class="num">' + hm(tot) + " of 17 h</p></div><div class=\"panel\"><div style=\"height:10px;border-radius:6px;background:var(--line);overflow:hidden\"><div style=\"height:100%;width:" + pct + '%;background:' + (tot >= DAY_CAP ? "var(--warn,#e0584a)" : "var(--accent,#ff5a1f)") + '"></div></div>';
+  h += '<p class="note" style="margin:8px 0 0">' + (tot >= DAY_CAP ? "17 hours logged. Stop here and rest; tomorrow counts too." : hm(DAY_CAP - tot) + " left in a 17 hour day.") + "</p>";
+  if (compact) return h + "</div>";
+  var rows = timerHabits().map(function (x) { return [x, secsOn_(x)]; }).filter(function (r) { return r[1] > 0; }).sort(function (p, q) { return q[1] - p[1]; });
+  h += rows.length ? rows.map(function (r) { return '<div class="row2"><span>' + esc(r[0].name) + '</span><b class="num">' + hm(r[1]) + "</b></div>"; }).join("") : '<p class="note" style="margin:8px 0 0">No time logged yet today. Start a timer on a goal.</p>';
+  h += '<div class="row2"><span>All your timed goals add up to</span><b class="num">' + hm(planned) + "</b></div>" + (planned > DAY_CAP ? '<p class="note" style="margin:6px 0 0">That is more than 17 hours. Cut some goals down in Settings so a day is possible.</p>' : "");
+  var wk = "", i; for (i = 6; i >= 0; i--) { var k = C.shift(state.today, -i), s = secsOn(k), w = Math.min(100, Math.round(s / DAY_CAP * 100)); wk += '<div class="row2"><span>' + dayLabel(k) + '</span><span style="flex:1;margin:0 10px;height:8px;border-radius:4px;background:var(--line);overflow:hidden;align-self:center"><span style="display:block;height:100%;width:' + w + '%;background:var(--accent,#ff5a1f)"></span></span><b class="num">' + hm(s) + "</b></div>"; }
+  return h + '<p class="note" style="margin:12px 0 4px"><b>Last 7 days</b></p>' + wk + "</div>";
+}
+function secsOn_(h) { return h && C.progressOf(h, today()) + (runTimer(h.id) ? Math.floor((Date.now() - runTimer(h.id).startedAt) / 1000) : 0); }
 function todayHTML() {
   var d = today(), act = activeHabits();
   var todo = act.filter(function (h) { return !C.isDone(h, d, state.today); }), dn = act.filter(function (h) { return C.isDone(h, d, state.today); });
-  var h = welcomeHTML() + heroHTML() + riskHTML();
+  var h = welcomeHTML() + heroHTML() + riskHTML() + (timerHabits().length ? timeHTML(true) : "");
   if (!act.length) return h + '<div class="empty" style="margin-top:20px">No practices yet. Add one in Settings.</div>';
   if (todo.length) h += '<div class="sec"><h2>To do</h2><p>' + todo.length + ' left</p></div><div class="cards">' + todo.map(cardHTML).join("") + "</div>";
   if (dn.length) h += '<div class="sec"><h2>Completed</h2><p>' + dn.length + ' done</p></div><div class="cards">' + dn.map(cardHTML).join("") + "</div>";
@@ -370,6 +401,7 @@ function todayHTML() {
 function progressHTML() {
   var o = C.overallStreak(state), h = "";
   h += '<div class="tiles"><div class="tile"><b class="num">' + o.n + "</b><small>Current chain</small></div><div class=\"tile\"><b class=\"num\">" + C.overallBest(state) + "</b><small>Longest chain</small></div><div class=\"tile\"><b class=\"num\">" + C.goodDays(state) + "</b><small>Good+ days</small></div></div>";
+  h += timeHTML(false);
   var best = Math.max(C.overallBest(state), o.n);
   h += '<div class="sec"><h2>Chain badges</h2><p>Days rated Good or better in a row</p></div><div class="badges">' +
     C.MILESTONES.slice(0, 7).map(function (m) { return '<div class="badge' + (best >= m ? " got" : "") + '"><b>' + m + "</b><small>days</small></div>"; }).join("") + "</div>";
@@ -864,6 +896,7 @@ function ready() {
 function tick() {
   var k = dayKeyNow();
   if (k !== state.today) { pauseAll(true); state.today = k; renderAll(); return; }
+  if (runTimers().length && secsOn(state.today) >= DAY_CAP) { pauseAll(); toast("17 hours logged today. Time to rest."); return; }
   runTimers().slice().forEach(function (t) {
     var h = find(t.id); if (!h) return;
     var secs = liveSecs(h), g = C.goalOf(h, dayOf(t.key), t.key), target = g * 60;
