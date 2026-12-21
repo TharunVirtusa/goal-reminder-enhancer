@@ -38,6 +38,9 @@ public class NativeBridge {
     }
 
     @JavascriptInterface
+    public String shortsIds() { return Prefs.p(app).getString("ytIds", ""); }
+
+    @JavascriptInterface
     public void shortsSetup() {
         app.startActivity(new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
     }

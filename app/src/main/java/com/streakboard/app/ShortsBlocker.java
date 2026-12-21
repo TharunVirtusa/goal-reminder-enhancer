@@ -26,15 +26,33 @@ public class ShortsBlocker extends AccessibilityService {
         startActivity(i);
     }
 
-    /** The Shorts player uses view ids that contain "reel" (reel_player_page_container, reel_recycler...). */
+    private final java.util.TreeSet<String> seen = new java.util.TreeSet<>();
+    private boolean selectedTab;
+
+    /** True when the Shorts player is on screen: a reel/shorts view id (not the home-feed shelf), or the selected "Shorts" tab. */
     private boolean hasShorts(AccessibilityNodeInfo n, int depth) {
-        if (n == null || depth > 14) return false;
+        selectedTab = false;
+        boolean f = scan(n, depth);
+        if (!seen.isEmpty()) Prefs.p(this).edit().putString("ytIds", android.text.TextUtils.join("\n", seen)).apply();
+        return f || selectedTab;
+    }
+
+    private boolean scan(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 20) return false;
         String id = n.getViewIdResourceName();
-        if (id != null && (id.contains(":id/reel_") || id.contains(":id/shorts_"))) return true;
+        boolean hit = false;
+        if (id != null) {
+            String l = id.toLowerCase(java.util.Locale.ROOT), s = l.substring(l.indexOf('/') + 1);
+            if ((s.contains("reel") || s.contains("short")) && seen.size() < 60) seen.add(s);
+            if ((s.startsWith("reel_") || s.contains("_reel") || s.startsWith("shorts_") || s.contains("shorts_player")) && !s.contains("shelf") && !s.contains("thumbnail") && !s.contains("button")) hit = true;
+        }
+        CharSequence cd = n.getContentDescription();
+        if (n.isSelected() && cd != null && cd.toString().toLowerCase(java.util.Locale.ROOT).startsWith("shorts")) selectedTab = true;
+        if (hit) return true;
         for (int i = 0; i < n.getChildCount(); i++) {
             AccessibilityNodeInfo c = n.getChild(i);
             if (c == null) continue;
-            boolean f = hasShorts(c, depth + 1);
+            boolean f = scan(c, depth + 1);
             c.recycle();
             if (f) return true;
         }
