@@ -44,7 +44,7 @@ var TAB_TITLES = { today: "Today", gate: "GATE", progress: "Progress", settings:
 /* ================= state ================= */
 var state = {
   habits: [], days: {}, settings: { lichess: "", timer: null, welcomed: false },
-  ready: false, mode: "loading", tab: "today", gateTab: "cs", openSub: {}, pyqDraft: {}, cal: {}, exam: null, pyqSub: { cs: "", ec: "" }, today: C.dayKey(new Date()),
+  ready: false, mode: "loading", tab: "today", gateTab: "cs", openSub: {}, pqOpenAt: {}, pyqDraft: {}, cal: {}, exam: null, pyqSub: { cs: "", ec: "" }, today: C.dayKey(new Date()),
   sheet: null, lich: { busy: false, msg: "", err: "", at: 0 }, duo: { busy: false, msg: "", err: "", at: 0, since: "" }
 };
 var cube = { running: false, armed: false, start: 0, raf: 0 };
@@ -212,9 +212,12 @@ function recordSolve(h, ms) {
   var arr = d.logs[h.id] = d.logs[h.id] || []; arr.push(Math.round(ms));
   d.progress[h.id] = arr.length; commitDay(state.today); celebrate(before);
 }
+var CUBE_MIN_MS = 5000, CUBE_MAX_MS = 20 * 60 * 1000, undoArmAt = 0;
 function undoSolve(h) {
   var d = getDay(state.today), arr = d.logs[h.id] || [];
-  if (!arr.length) return; arr.pop(); d.progress[h.id] = arr.length; commitDay(state.today); renderAll();
+  if (!arr.length) return;
+  if (Date.now() - undoArmAt > 4000) { undoArmAt = Date.now(); toast("Tap Remove again to delete " + fmtMs(arr[arr.length - 1])); return; } // a second tap is needed
+  undoArmAt = 0; arr.pop(); d.progress[h.id] = arr.length; commitDay(state.today); renderAll();
 }
 function ideas() { return state.settings.ideas || (state.settings.ideas = []); }
 function innovationHTML(h) {
@@ -638,9 +641,16 @@ function pyqPick(id, v) {
   renderAll();
 }
 /* A question counts only after you answer it here and it is graded against the official key. Answers cannot be changed afterwards. */
+var PQ_MIN = 30, PQ_MAX = 600;
+function pqWait(id) { var t = state.pqOpenAt[id]; if (!t) return { st: "none" }; var s = Math.floor((Date.now() - t) / 1000); return s < PQ_MIN ? { st: "wait", left: PQ_MIN - s } : (s > PQ_MAX ? { st: "late" } : { st: "ok", left: PQ_MAX - s }); }
+function pqExpire(id) { delete state.pqOpenAt[id]; delete state.pyqDraft[id]; state.openSub["pq-" + id] = false; toast("Ten minutes are over for this question. Open it again to start a new attempt."); renderAll(); }
 function pyqSubmit(id) {
   var q = PQ.byId(id); if (!q) return;
   var d0 = today(); if (pyqEntry(d0, q.t, id)) return;
+  var w = pqWait(id);
+  if (w.st === "none") { toast("Open the question and read it first"); return; }
+  if (w.st === "wait") { toast("Take your time: " + w.left + " more seconds before you can check"); return; }
+  if (w.st === "late") { pqExpire(id); return; }
   var ans = state.pyqDraft[id];
   if (q.k === "NAT") { var inp = $("pq-n-" + id); if (inp) ans = inp.value; }
   if (!PQ.hasAnswer(q, ans)) { toast(q.k === "NAT" ? "Type your answer first" : "Choose your answer first"); return; }
@@ -653,6 +663,7 @@ function pyqSubmit(id) {
 }
 function pqCard(q) {
   var e = pyqEntry(today(), q.t, q.id), draft = state.pyqDraft[q.id];
+  if (state.openSub["pq-" + q.id] && !state.pqOpenAt[q.id] && !e) state.pqOpenAt[q.id] = Date.now();
   var label = "GATE " + q.y + " " + q.s + " · Q" + q.q, key = "pq-" + q.id;
   var badge = q.k === "MSQ" ? "Select all that apply" : (q.k === "NAT" ? "Numerical answer" : "Single answer");
   var st = e ? (e.ok ? '<span class="pqs ok">Correct</span>' : '<span class="pqs bad">Not correct</span>') : '<span class="pqs">Open</span>';
@@ -666,7 +677,7 @@ function pqCard(q) {
       var on = q.k === "MSQ" ? (draft || []).indexOf(o) >= 0 : draft === o;
       return '<button type="button" class="pqo' + (on ? " on" : "") + '" data-act="pq-pick" data-id="' + q.id + '" data-v="' + o + '" aria-pressed="' + on + '">' + o + "</button>";
     }).join("") + "</div>";
-    h += '<div class="btnrow" style="margin-top:10px"><button type="button" class="btn" data-act="pq-submit" data-id="' + q.id + '">Check my answer</button></div><p class="note" style="margin:8px 0 0">Once checked, the answer is locked and the question counts.</p>';
+    h += '<div class="btnrow" style="margin-top:10px"><button type="button" class="btn" data-act="pq-submit" data-id="' + q.id + '" data-pqb="' + q.id + '">Check my answer</button></div><p class="note" style="margin:8px 0 0">Read and think first: you can check after 30 seconds, and within 10 minutes. Once checked, the answer is locked and the question counts.</p>';
   }
   return h + "</details>";
 }
@@ -696,7 +707,7 @@ function startExam(track, kind, sub) {
   var n = kind === "mock" ? 20 : (kind === "revision" ? 5 : 10);
   var qs = PQ.examSet(track, kind === "mock" ? "" : sub, n, seed);
   if (!qs.length) { toast("No questions for this yet"); return; }
-  state.exam = { track: track, kind: kind, sub: sub || "", ids: qs.map(function (q) { return q.id; }), ans: {}, result: null, leave: false };
+  state.exam = { startedAt: Date.now(), track: track, kind: kind, sub: sub || "", ids: qs.map(function (q) { return q.id; }), ans: {}, result: null, leave: false };
   renderAll(); window.scrollTo(0, 0);
 }
 function examPick(id, v) {
@@ -707,6 +718,9 @@ function examPick(id, v) {
 }
 function examSubmit() {
   var ex = state.exam; if (!ex || ex.result) return;
+  var el = Math.floor((Date.now() - ex.startedAt) / 1000), need = ex.ids.length * PQ_MIN, cap = ex.ids.length * PQ_MAX;
+  if (el < need) { toast("Take your time: you can submit in " + Math.ceil((need - el) / 60) + " min (" + PQ_MIN + " seconds a question at least)"); return; }
+  if (el > cap) { state.exam = null; toast("The time limit passed (10 minutes a question). Start a new test."); renderAll(); return; }
   var ok = 0;
   ex.ids.forEach(function (id) { var q = PQ.byId(id), a = ex.ans[id]; if (q.k === "NAT") { var inp = $("ex-n-" + id); if (inp) a = ex.ans[id] = inp.value; } if (PQ.hasAnswer(q, a) && PQ.grade(q, a)) ok++; });
   var n = ex.ids.length, pass = ok / n >= LN.PASS, g = gateSet(), entry = { d: state.today, s: ok, n: n };
@@ -941,7 +955,17 @@ function ready() {
 }
 
 /* ---- live updates without rebuilding the DOM ---- */
+function pqTick() {
+  document.querySelectorAll("[data-pqb]").forEach(function (b) {
+    var id = b.getAttribute("data-pqb"), w = pqWait(id);
+    if (w.st === "late") { pqExpire(id); return; }
+    b.textContent = w.st === "wait" ? "Check in " + w.left + " s" : "Check my answer"; b.classList.toggle("sec2", w.st !== "ok");
+  });
+  var eb = document.querySelector('[data-act="ex-submit"]');
+  if (eb && state.exam && !state.exam.result) { var ex = state.exam, el = Math.floor((Date.now() - ex.startedAt) / 1000), need = ex.ids.length * PQ_MIN; eb.classList.toggle("sec2", el < need); eb.setAttribute("data-wait", el < need ? need - el : ""); }
+}
 function tick() {
+  pqTick();
   var k = dayKeyNow();
   if (k !== state.today) { pauseAll(true); state.today = k; renderAll(); return; }
   runTimers().slice().forEach(function (t) {
@@ -965,8 +989,11 @@ function bindCube() {
   var h = find(state.sheet);
   function loop() { var el = $("cube-time"); if (el && cube.running) { el.textContent = fmtMs(performance.now() - cube.start); cube.raf = requestAnimationFrame(loop); } }
   function stop() {
+    var ms = performance.now() - cube.start;
     cube.running = false; cancelAnimationFrame(cube.raf);
-    recordSolve(h, performance.now() - cube.start); vibe(30); renderAll();
+    if (ms < CUBE_MIN_MS) { toast("Under " + CUBE_MIN_MS / 1000 + " seconds is not a real solve. Not counted."); renderAll(); return; }
+    if (ms > CUBE_MAX_MS) { toast("Over 20 minutes. The timer was left running, so this was not counted."); renderAll(); return; }
+    recordSolve(h, ms); vibe(30); renderAll();
   }
   pad.addEventListener("pointerdown", function (e) { e.preventDefault(); if (cube.running) stop(); else { cube.armed = true; pad.classList.add("run"); } });
   pad.addEventListener("pointerup", function () {
@@ -1081,7 +1108,7 @@ document.addEventListener("change", function (e) {
   h.pending = { goal: v, from: C.shift(state.today, 1) }; persistHabit(h); toast("New target starts tomorrow"); renderAll();
 });
 document.addEventListener("keydown", function (e) { if (e.key === "Escape" && state.sheet) closeSheet(); });
-document.addEventListener("toggle", function (e) { var k = e.target && e.target.getAttribute && e.target.getAttribute("data-sub"); if (k) { var was = !!state.openSub[k]; state.openSub[k] = e.target.open; if (/^pq-/.test(k) && was !== e.target.open) renderAll(); } }, true);
+document.addEventListener("toggle", function (e) { var k = e.target && e.target.getAttribute && e.target.getAttribute("data-sub"); if (k) { var was = !!state.openSub[k]; state.openSub[k] = e.target.open; if (/^pq-/.test(k) && was !== e.target.open) { var qid = k.slice(3); if (e.target.open) state.pqOpenAt[qid] = Date.now(); else { delete state.pqOpenAt[qid]; delete state.pyqDraft[qid]; } renderAll(); } } }, true);
 function addPractice() {
   var name = ($("new-name").value || "").trim(), kind = $("new-kind").value, goal = Math.max(1, Math.min(999, Math.round(+$("new-goal").value || 30)));
   if (!name) { toast("Give the practice a name"); return; }
