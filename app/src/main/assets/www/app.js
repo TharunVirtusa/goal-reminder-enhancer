@@ -35,7 +35,7 @@ var DUO_PRACTICES = [
 var LANG_NAME = { ko: "Korean", es: "Spanish", zh: "Chinese" };
 var LANG_CATALOG = { fr: "French", de: "German", it: "Italian", pt: "Portuguese", ja: "Japanese", hi: "Hindi", ar: "Arabic", ru: "Russian", tr: "Turkish", nl: "Dutch", sv: "Swedish", pl: "Polish", el: "Greek", he: "Hebrew", vi: "Vietnamese", id: "Indonesian", uk: "Ukrainian", cs: "Czech", ro: "Romanian", hu: "Hungarian", da: "Danish", nb: "Norwegian", fi: "Finnish", th: "Thai", ga: "Irish", cy: "Welsh", la: "Latin", sw: "Swahili", en: "English", eo: "Esperanto", gd: "Scottish Gaelic", ca: "Catalan", bn: "Bengali", ta: "Tamil", te: "Telugu" };
 function langName(h) { return LANG_NAME[h.lang] || LANG_CATALOG[h.lang] || String(h.name || h.lang).replace(/ on Duolingo$/, ""); }
-function duoLangs() { var seen = {}, out = []; state.habits.forEach(function (h) { if (h.kind === "duolingo" && h.lang && !seen[h.lang]) { seen[h.lang] = 1; out.push(h.lang); } }); return out; }
+function duoLangs() { var seen = {}, out = []; state.habits.forEach(function (h) { if (h.kind === "duolingo" && h.lang && !(h.archivedFrom && h.archivedFrom <= state.today) && !seen[h.lang]) { seen[h.lang] = 1; out.push(h.lang); } }); return out; }
 var FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.600 1.800c.5 3.400-1.300 5-2.900 6.900-1.600 1.900-3.300 3.700-3.300 6.500 0 3.600 2.700 6.300 5.600 6.300s5.600-2.700 5.600-6.300c0-2.400-1.100-4-2.200-5.300-.3 1.500-1.100 2.400-2 2.700.7-4 .1-8-.8-10.800z"/></svg>';
 var INFO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>';
 var LI_LABEL = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical" };
@@ -557,7 +557,12 @@ function duoSettingsHTML() {
 function addLanguageHTML() {
   var have = {}; duoLangs().forEach(function (l) { have[l] = 1; });
   var opts = Object.keys(LANG_CATALOG).filter(function (c) { return !have[c]; }).sort(function (a, b) { return LANG_CATALOG[a].localeCompare(LANG_CATALOG[b]); }).map(function (c) { return '<option value="' + c + '">' + esc(LANG_CATALOG[c]) + "</option>"; }).join("");
-  return '<div class="sec"><h2>Add a language</h2><p>Each gets its own streak and calendar</p></div><div class="group"><div class="field"><label for="new-lang">Language</label><select id="new-lang">' + opts + '<option value="_other">Another language…</option></select></div>' +
+  var mine = state.habits.filter(function (h) { return h.kind === "duolingo" && !(h.archivedFrom && h.archivedFrom <= state.today); });
+  var rm = mine.length ? '<div class="sec"><h2>Your languages</h2><p>Remove one you no longer study</p></div><div class="group">' + mine.map(function (h) {
+    var armed = state.rmLang === h.id;
+    return '<div class="field" style="display:flex;align-items:center;gap:10px"><span style="flex:1">' + esc(langName(h)) + '</span><button type="button" class="btn small' + (armed ? "" : " sec2") + '" data-act="rm-lang" data-id="' + esc(h.id) + '">' + (armed ? "Tap again to remove" : "Remove") + "</button></div>";
+  }).join("") + '<p class="help">Removing stops its card, reminders and streak from today. Days you already completed stay in your history, and you can add the language again later.</p></div>' : "";
+  return rm + '<div class="sec"><h2>Add a language</h2><p>Each gets its own streak and calendar</p></div><div class="group"><div class="field"><label for="new-lang">Language</label><select id="new-lang">' + opts + '<option value="_other">Another language…</option></select></div>' +
     '<div class="field" style="padding-top:0"><label for="new-lang-code">Only for another language: its Duolingo code and name</label><div class="inline"><input id="new-lang-code" type="text" maxlength="3" autocapitalize="off" autocomplete="off" placeholder="code, e.g. no"><input id="new-lang-name" type="text" maxlength="24" autocomplete="off" placeholder="name"></div></div>' +
     '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="add-lang">Add language</button></div><p class="help">XP is counted from the moment you saved your Duolingo username, for every language you study, so a language you add now already shows the days since then.</p></div>';
 }
@@ -670,8 +675,8 @@ function pqCard(q) {
   var label = "GATE " + q.y + " " + q.s + " · Q" + q.q, key = "pq-" + q.id;
   var badge = q.k === "MSQ" ? "Select all that apply" : (q.k === "NAT" ? "Numerical answer" : "Single answer");
   var st = e ? (e.ok ? '<span class="pqs ok">Correct</span>' : '<span class="pqs bad">Not correct</span>') : '<span class="pqs">Open</span>';
-  var h = '<details class="pq" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + '><summary><span class="pqt"><b>' + esc(label) + '</b><small>' + esc(subjName(q.t, q.u)) + " · " + badge + " · " + q.m + (q.m > 1 ? " marks" : " mark") + "</small></span>" + st + "</summary>";
-  if (state.openSub[key]) h += '<div class="pqwrap"><img class="pqimg" src="pyq/' + q.id + '.png" alt="' + esc(label) + '"></div><p class="note" style="margin:0 0 8px">Swipe sideways if the question is wider than the screen.</p>';
+  var h = '<details class="pq" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + '><summary><span class="pqt"><b>' + esc(label) + '</b><small>' + esc(subjName(q.t, q.u)) + '</small><span class="pills"><i class="pill ' + q.k.toLowerCase() + '">' + (q.k === "MSQ" ? "Select all" : (q.k === "NAT" ? "Number" : "One answer")) + '</i><i class="pill">' + q.m + (q.m > 1 ? " marks" : " mark") + "</i></span></span>" + st + "</summary>";
+  if (state.openSub[key]) h += '<div class="pqwrap"><img class="pqimg" src="pyq/' + q.id + '.png" alt="' + esc(label) + '"></div><p class="note" style="margin:0 0 8px">Swipe sideways if the question is wider than the screen.</p>' + (e ? "" : '<div class="think"><i data-pqbar="' + q.id + '"></i></div>');
   if (e) {
     h += '<div class="pqr ' + (e.ok ? "ok" : "bad") + '"><b>' + (e.ok ? "Correct" : "Not correct") + "</b> · You answered " + esc(Array.isArray(e.a) ? e.a.join(", ") : e.a) + (e.ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div>";
   } else if (state.openSub[key]) {
@@ -776,9 +781,9 @@ function planHTML(track) {
     var t = p.today, tl = topicsOf(track, t.sub), r0 = g.exams[track][t.sub];
     items += '<div class="phead"><b>' + esc(subjName(track, t.sub)) + '</b><span>Day ' + (t.idx + 1) + " of this subject · until " + dayLabel(t.to) + "</span></div>";
     if (inf[t.sub].needs && t.idx === 0) items += '<p class="note" style="margin:0 0 8px">' + esc(inf[t.sub].needs) + "</p>";
-    items += notesHTML(track, t.sub) + '<div class="btnrow" style="margin:6px 0 10px"><button type="button" class="btn" data-act="timer-toggle" data-id="gate-' + track + '-preparation">' + (runTimer("gate-" + track + "-preparation") ? "Pause the 90 minute session" : "Start the 90 minute session") + '</button></div><p class="note" style="margin:0 0 8px">One session is 90 minutes: 10 recall, 35 learn, 15 derive, 20 questions, 10 notes. Do two a day if you can.</p>';
+    items += '<div class="btnrow" style="margin:6px 0 10px"><button type="button" class="btn" data-act="timer-toggle" data-id="gate-' + track + '-preparation">' + (runTimer("gate-" + track + "-preparation") ? "Pause the 90 minute session" : "Start the 90 minute session") + '</button></div><p class="note" style="margin:0 0 8px">One session is 90 minutes: 10 recall, 35 learn, 15 derive, 20 questions, 10 notes. Do two a day if you can.</p>';
     if (t.study.length) t.study.forEach(function (j) {
-      items += '<details class="topic" data-sub="tp-' + track + t.sub + j + '"' + (state.openSub["tp-" + track + t.sub + j] ? " open" : "") + '><summary><b>' + esc(tl[j]) + '</b><small>Learn today</small></summary><ol class="routine">' + LN.SESSION.map(function (x) { return "<li><b>" + x[1] + " min · " + esc(x[0]) + ".</b> " + esc(x[2]) + "</li>"; }).join("") + "</ol></details>";
+      items += '<details class="topic" data-sub="tp-' + track + t.sub + j + '"' + (state.openSub["tp-" + track + t.sub + j] ? " open" : "") + '><summary><b>' + esc(tl[j]) + '</b><small>Learn today</small></summary>' + (topicNote(track, t.sub, j) ? '<p class="tnote">' + esc(topicNote(track, t.sub, j)) + "</p>" : "") + '<ol class="routine">' + LN.SESSION.map(function (x) { return "<li><b>" + x[1] + " min · " + esc(x[0]) + ".</b> " + esc(x[2]) + "</li>"; }).join("") + "</ol></details>";
     });
     if (t.examDay) items += '<p class="note" style="margin:8px 0">Exam day for this subject. Take the exam when you can explain every topic aloud.</p>';
     items += '<div class="btnrow"><button type="button" class="btn' + (t.examDay ? "" : " sec2") + '" data-act="ex-start" data-p="' + track + '" data-kind="subject" data-sub="' + t.sub + '">' + (r0 && r0.passedAt ? "Retake the exam" : (track === "cs" ? "Check yourself: take the exam" : "Take the subject exam")) + '</button><button type="button" class="btn sec2" data-act="pq-sub" data-p="' + track + '" data-u="' + t.sub + '">Practice 5 questions</button></div>';
@@ -790,6 +795,7 @@ function planHTML(track) {
   }
   return h + '<div class="sec"><h2>Today\'s plan</h2><p>' + (p.phase === "learn" ? "Learning phase" : (p.phase === "final" ? "Final phase" : "")) + '</p></div><div class="panel">' + items + "</div>";
 }
+function topicNote(track, sub, j) { var t = self.TopicNotes && self.TopicNotes[track] && self.TopicNotes[track][sub]; return (t && t[j]) || ""; }
 function notesHTML(track, sub) {
   var n = self.Notes && self.Notes[track] && self.Notes[track][sub]; if (!n) return "";
   var key = "nt-" + track + sub;
@@ -801,7 +807,7 @@ function subjectsHTML(track) {
     var st = subjStatus(track, s), tl = topicsOf(track, s), key = "sj-" + track + s;
     return '<details class="subj" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + '><summary><span>' + esc(subjName(track, s)) + '<small class="st ' + st.cls + '">' + esc(st.text) + '</small></span></summary><div class="topics">' +
       '<p class="note" style="width:100%;margin:0 0 6px"><b>Questions to answer in your own words</b></p><ul class="bigq">' + inf[s].big.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" +
-      notesHTML(track, s) + '<p class="note" style="width:100%;margin:8px 0 4px"><b>Syllabus topics</b></p>' + tl.map(function (t) { return '<b class="chip">' + esc(t) + "</b>"; }).join("") +
+      '<p class="note" style="width:100%;margin:8px 0 4px"><b>Syllabus topics</b> · tap one for its short note</p>' + tl.map(function (t, i) { var tk = "tn-" + track + s + i; return '<details class="topic" data-sub="' + tk + '"' + (state.openSub[tk] ? " open" : "") + "><summary><b>" + esc(t) + '</b></summary><p class="tnote">' + esc(topicNote(track, s, i)) + "</p></details>"; }).join("") +
       '<div class="btnrow" style="width:100%"><button type="button" class="btn small" data-act="ex-start" data-p="' + track + '" data-kind="subject" data-sub="' + s + '">Take the exam</button></div></div></details>';
   }).join("") + "</div>";
 }
@@ -825,8 +831,8 @@ function solvedHTML(track) {
     h += '<details class="subj" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + "><summary><span>" + esc(subjName(track, u)) + '<small class="st">' + c + " of " + by[u].length + " correct</small></span></summary><div>" + list.map(function (r) {
       var q = r.q, qk = "svq-" + q.id, open = state.openSub[qk];
       return '<details class="pq" data-sub="' + qk + '"' + (open ? " open" : "") + '><summary><span class="pqt"><b>GATE ' + q.y + " " + esc(q.s) + " · Q" + q.q + "</b><small>" + dayLabel(r.k) + " · " + q.k + '</small></span><span class="pqs ' + (r.e.ok ? "ok" : "bad") + '">' + (r.e.ok ? "Correct" : "Not correct") + "</span></summary>" +
-        (open ? '<div class="pqwrap"><img class="pqimg" src="pyq/' + q.id + '.png" alt="Question"></div>' : "") +
-        '<div class="pqr ' + (r.e.ok ? "ok" : "bad") + '">You answered ' + esc(Array.isArray(r.e.a) ? r.e.a.join(", ") : r.e.a) + (r.e.ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div></details>";
+        '<div class="pqwrap"><img class="pqimg" loading="lazy" src="pyq/' + q.id + '.png" alt="Question"></div>' +
+        '<div class="pqr ' + (r.e.ok ? "ok" : "bad") + '"><b>Your answer</b> ' + esc(Array.isArray(r.e.a) ? r.e.a.join(", ") : r.e.a) + (r.e.ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div></details>";
     }).join("") + "</div></details>";
   });
   return h + "</div>";
@@ -960,7 +966,8 @@ function ready() {
 /* ---- live updates without rebuilding the DOM ---- */
 function pqTick() {
   document.querySelectorAll("[data-pqb]").forEach(function (b) {
-    var id = b.getAttribute("data-pqb"), w = pqWait(id);
+    var id = b.getAttribute("data-pqb"), w = pqWait(id), bar = document.querySelector('[data-pqbar="' + id + '"]');
+    if (bar) bar.style.width = (w.st === "wait" ? Math.round((PQ_MIN - w.left) / PQ_MIN * 100) : 100) + "%";
     if (w.st === "late") { pqExpire(id); return; }
     b.textContent = w.st === "wait" ? "Check in " + w.left + " s" : "Check my answer"; b.classList.toggle("sec2", w.st !== "ok");
   });
@@ -1068,10 +1075,16 @@ document.addEventListener("click", function (e) {
   else if (act === "idea-del") { ideas().splice(+b.getAttribute("data-i"), 1); persistSettings(); renderSheet(); }
   else if (act === "solved-filter") { state.solvedFilter = b.getAttribute("data-v"); renderAll(); }
   else if (act === "shorts-setup") { try { NATIVE.shortsSetup(); } catch (e) {} }
+  else if (act === "rm-lang" && h) {
+    if (state.rmLang !== id) { state.rmLang = id; setTimeout(function () { if (state.rmLang === id) { state.rmLang = ""; renderAll(); } }, 4000); renderAll(); return; }
+    state.rmLang = ""; h.archivedFrom = state.today; persistHabit(h); toast(langName(h) + " removed"); pushNative(true); renderAll();
+  }
   else if (act === "add-lang") {
     var sel = $("new-lang").value, code = sel, nm = LANG_CATALOG[sel];
     if (sel === "_other") { code = ($("new-lang-code").value || "").trim().toLowerCase(); nm = ($("new-lang-name").value || "").trim(); if (!/^[a-z]{2,3}$/.test(code) || !nm) { toast("Enter a 2 or 3 letter code and a name"); return; } }
     if (!code) return;
+    var old = state.habits.filter(function (x) { return x.kind === "duolingo" && x.lang === code; })[0];
+    if (old && old.archivedFrom && old.archivedFrom <= state.today) { delete old.archivedFrom; persistHabit(old); toast(nm + " added back"); pushNative(true); renderAll(); verifyDuolingo(); return; }
     if (duoLangs().indexOf(code) >= 0) { toast(nm + " is already added"); return; }
     var pname = nm + " on Duolingo", lid = C.slug(pname), hh = { id: lid, name: pname, kind: "duolingo", goal: 0, unit: "", lang: code, active: true, order: state.habits.length };
     if (find(lid)) { toast(nm + " is already added"); return; }
