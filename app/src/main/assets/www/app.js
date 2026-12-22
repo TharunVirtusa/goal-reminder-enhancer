@@ -212,7 +212,15 @@ function recordSolve(h, ms) {
   var arr = d.logs[h.id] = d.logs[h.id] || []; arr.push(Math.round(ms));
   d.progress[h.id] = arr.length; commitDay(state.today); celebrate(before);
 }
-var CUBE_MIN_MS = 5000, CUBE_MAX_MS = 20 * 60 * 1000, undoArmAt = 0;
+/* Speed ladder: a solve faster than the current floor is not accepted. Each step unlocks after 20 solves under a time. */
+var CUBE_FLOORS = [45, 40, 35, 30, 25, 20, 15], CUBE_STEPS = [60, 45, 40, 35, 30, 25], CUBE_NEED = 20;
+function cubeLadder(h) {
+  var ms = cubeAll(h).map(function (x) { return x.ms; }), s = 0;
+  while (s < CUBE_STEPS.length && ms.filter(function (v) { return v < CUBE_STEPS[s] * 1000; }).length >= CUBE_NEED) s++;
+  var have = s < CUBE_STEPS.length ? ms.filter(function (v) { return v < CUBE_STEPS[s] * 1000; }).length : CUBE_NEED;
+  return { floor: CUBE_FLOORS[s], step: s < CUBE_STEPS.length ? CUBE_STEPS[s] : null, have: have, next: CUBE_FLOORS[s + 1] };
+}
+var CUBE_MAX_MS = 20 * 60 * 1000, undoArmAt = 0;
 function undoSolve(h) {
   var d = getDay(state.today), arr = d.logs[h.id] || [];
   if (!arr.length) return;
@@ -237,6 +245,10 @@ function cubeAll(h) {
 }
 function bestAo(times, n) { var best = null; for (var i = n; i <= times.length; i++) { var v = C.aoN(times.slice(0, i), n); if (v != null && (best == null || v < best)) best = v; } return best; }
 function cubePB() { var v = state.settings.cubePB; return v === undefined ? 59540 : (+v || 0); } // best time from before the reinstall, kept as a starting point
+function cubeLadderHTML(h) {
+  var lad = cubeLadder(h);
+  return '<div class="panel" style="margin-top:10px"><div class="eyebrow">Speed ladder</div><p style="margin:6px 0 4px">Solves under ' + lad.floor + ' seconds are locked.' + (lad.step ? " Unlock " + lad.next + " s with 20 solves under " + lad.step + " s: <b>" + lad.have + " of 20</b>." : " You are at the final step: 15 seconds.") + '</p><div class="meter"><i style="width:' + Math.round(lad.have / CUBE_NEED * 100) + '%"></i></div></div>';
+}
 function cubeExtraHTML(h) {
   var all = cubeAll(h), ms = all.map(function (x) { return x.ms; });
   var pb = cubePB(), best = ms.length ? Math.min.apply(null, ms) : null; if (pb && (best == null || pb < best)) best = pb;
@@ -902,7 +914,7 @@ function sheetBody0(h) {
     var tm = cubeTimes(h), best = tm.length ? Math.min.apply(null, tm) : null, ao5 = C.aoN(tm, 5);
     return '<div class="pad' + (cube.running ? " run" : "") + '" id="cube-pad" role="button" tabindex="0" aria-label="Cube timer. Press to start, press again to stop."><div><div class="big num" id="cube-time">' + (cube.running ? "0.00" : (tm.length ? fmtMs(tm[tm.length - 1]) : "0.00")) + '</div><div class="sm">' + (cube.running ? "Tap anywhere on this pad to stop" : "Tap to start, tap again to stop") + "</div></div></div>" +
       '<div class="chips" style="margin-top:12px"><b class="chip">Solves ' + tm.length + "/" + g + '</b><b class="chip">Best ' + (best ? fmtMs(best) : "–") + '</b><b class="chip">ao5 ' + (ao5 ? fmtMs(ao5) : "–") + "</b></div>" +
-      '<div class="solves">' + tm.slice(-12).map(function (x) { return '<b class="chip">' + fmtMs(x) + "</b>"; }).join("") + "</div>" +
+      cubeLadderHTML(h) + '<div class="solves">' + tm.slice(-12).map(function (x) { return '<b class="chip">' + fmtMs(x) + "</b>"; }).join("") + "</div>" +
       '<div class="btnrow"><button type="button" class="btn sec2" data-act="undo-solve" data-id="' + esc(h.id) + '"' + (tm.length ? "" : " disabled") + ">Remove last solve</button></div>" +
       '<p class="note">Each timed solve is logged. The practice counts at ' + g + " solves." + "</p>" + factsHTML(h) + cubeExtraHTML(h);
   }
@@ -991,7 +1003,8 @@ function bindCube() {
   function stop() {
     var ms = performance.now() - cube.start;
     cube.running = false; cancelAnimationFrame(cube.raf);
-    if (ms < CUBE_MIN_MS) { toast("Under " + CUBE_MIN_MS / 1000 + " seconds is not a real solve. Not counted."); renderAll(); return; }
+    var lad = cubeLadder(h);
+    if (ms < lad.floor * 1000) { toast("Under " + lad.floor + " seconds is locked for now. " + (lad.step ? "Do " + (CUBE_NEED - lad.have) + " more solves under " + lad.step + " seconds to unlock " + lad.next + "." : "") + " Not counted."); renderAll(); return; }
     if (ms > CUBE_MAX_MS) { toast("Over 20 minutes. The timer was left running, so this was not counted."); renderAll(); return; }
     recordSolve(h, ms); vibe(30); renderAll();
   }
