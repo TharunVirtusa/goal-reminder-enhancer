@@ -33,6 +33,20 @@
   };
   var ROUTINE = ["Understand: explain it in your own words without notes, and say what problem it solves.", "Derive: re-derive the key result or trace one worked example by hand.", "Apply: solve 3 official questions on it, then read the key and find why each wrong option is wrong.", "Connect: name one place it appears in another subject or in a real device."];
 
+
+  var SESSION = [["Recall", 10, "Close the notes. Write what you remember of yesterday's topic and of one earlier subject."], ["Learn", 35, "Study today's topic from your book or lectures. Stop at every definition and say it aloud."], ["Derive or work an example", 15, "Re-derive the key result or trace one worked example by hand."], ["Questions", 20, "Solve official questions on the topic, then read the key and find why each wrong option is wrong."], ["Notes and formulae", 10, "Write today's formulae and one connection to another subject in your own words."]];
+  var JUGGLE = [
+    { name: "1. One ball", days: 3, drills: ["Toss one ball from hand to hand in an arc to eye height. Keep the arc steady. 50 throws.", "Throw to the same spot each time. Do not chase the ball with your hands. 50 throws."] },
+    { name: "2. Two balls", days: 7, drills: ["Hold a ball in each hand. Throw the right ball; when it peaks, throw the left. Catch both. 30 rounds.", "Do the same starting with the left hand. Aim for 30 clean rounds."] },
+    { name: "3. Three balls, a few throws", days: 14, drills: ["Hold two balls in the starting hand. Throw 1, 2, 3 and catch all three. Count 10 clean attempts.", "Stop after three throws and catch everything. Do not push for more until it is calm."] },
+    { name: "4. Cascade", days: 30, drills: ["Aim for 10 catches in a row, then 20, then 30. Count out loud.", "Look at the peak of the throws, not at your hands. Keep your elbows by your sides."] },
+    { name: "5. Variations", days: 999, drills: ["Reverse cascade: throw the balls over the top.", "Columns: each hand throws its own ball straight up.", "Try a 4-ball fountain with two balls in each hand."] }
+  ];
+  var CUBE_PLAN = [
+    { under: 60, name: "Under 1 minute: build speed from your method", steps: ["Learn the full 2-look OLL (the 7 algorithms) and 2-look PLL (the 6 algorithms) if you have not already.", "Plan the cross during inspection, then keep your eyes one pair ahead of your hands.", "Do 10 timed solves a day, then 3 slow solves where you only look for the next pair.", "Drill one algorithm for 2 minutes before you start."] },
+    { under: 45, name: "Under 45 seconds", steps: ["Solve the cross in 8 moves or fewer, and plan the first F2L pair in inspection.", "Practise F2L pairs one at a time until you stop pausing between them.", "Learn finger tricks for R, U and F so turns flow."] },
+    { under: 30, name: "Under 30 seconds", steps: ["Learn the full PLL (21 cases) and then the common OLL cases.", "Work on lookahead and turning speed, not on rushing the algorithms."] }
+  ];
   var CUBE = [
     { name: "1. Cross", note: "Solve the four edges around one centre so each edge also matches its side centre. Look at the whole cross before you start turning.", algs: [] },
     { name: "2. First two layers (F2L)", note: "Join a corner with its edge into a pair, then insert the pair. Learn to build the pair first, speed comes later. Every move is built from the trigger below.", algs: [["Trigger (sexy move)", "R U R' U'"]] },
@@ -81,7 +95,7 @@
     return rec;
   }
 
-  var api = { EXAM: EXAM, ORDER: ORDER, WEIGHT: WEIGHT, INFO: INFO, CUBE: CUBE, CUBE_DRILLS: CUBE_DRILLS, ROUTINE: ROUTINE, PASS: PASS, FINAL_DAYS: FINAL_DAYS, plan: plan, afterExam: afterExam, dn: dn, key: key };
+  var api = { EXAM: EXAM, ORDER: ORDER, WEIGHT: WEIGHT, INFO: INFO, CUBE: CUBE, SESSION: SESSION, JUGGLE: JUGGLE, CUBE_PLAN: CUBE_PLAN, CUBE_DRILLS: CUBE_DRILLS, ROUTINE: ROUTINE, PASS: PASS, FINAL_DAYS: FINAL_DAYS, plan: plan, afterExam: afterExam, dn: dn, key: key };
   root.Learn = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof self !== "undefined" ? self : globalThis);

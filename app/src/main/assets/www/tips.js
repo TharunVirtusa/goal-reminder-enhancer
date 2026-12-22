@@ -163,12 +163,47 @@
       "Mandarin: learn pinyin initials and finals first. They make every new word readable."
     ]
   };
+
+  var SCIENCE = [
+    "ISRO's Chandrayaan-3 landed near the Moon's south pole on 23 August 2023, the first landing that close to the pole.",
+    "India's Mars Orbiter Mission reached Mars orbit in September 2014 on its first attempt, a first for any Asian country.",
+    "ISRO's PSLV launched 104 satellites in a single flight in February 2017, a record at the time.",
+    "Aditya-L1 is India's solar observatory. It sits near the Sun–Earth L1 point, about 1.5 million km from Earth, with a constant view of the Sun.",
+    "XPoSat, launched in January 2024, is India's first mission to study the polarisation of cosmic X-rays.",
+    "Aryabhata, launched in 1975, was India's first satellite. SLV-3 first put an Indian-built satellite in orbit in 1980.",
+    "NavIC is India's own regional navigation system, made of satellites in geostationary and inclined geosynchronous orbits.",
+    "Gaganyaan is India's human spaceflight programme. Its crew module must survive re-entry heating and a safe splashdown.",
+    "SpaceX's Falcon 9 first stage made the first orbital-class rocket landing in December 2015. Reusing boosters cuts launch cost.",
+    "Falcon Heavy's first flight in February 2018 put a car in orbit around the Sun. Its side boosters landed together.",
+    "Starship is a fully reusable two-stage design. Its Super Heavy booster is meant to be caught by the launch tower arms.",
+    "Starlink satellites orbit low, at roughly 550 km, so signals reach the ground in a few milliseconds.",
+    "Crew Dragon's Demo-2 flight in May 2020 was the first crewed orbital launch from US soil in nine years.",
+    "A geostationary orbit is about 35,786 km above the equator. A satellite there takes one day to orbit, so it hovers over one spot.",
+    "GPS satellites orbit at about 20,200 km. A receiver needs four of them to solve for position and clock error.",
+    "Low Earth orbit speed is about 7.8 km/s. A satellite there circles the Earth in roughly 90 minutes.",
+    "The James Webb Space Telescope observes infrared light with a 6.5 m mirror, from the Sun–Earth L2 point about 1.5 million km away.",
+    "The Hubble Space Telescope has a 2.4 m mirror and orbits at about 540 km. Its images are not limited by the atmosphere.",
+    "The Chandra X-ray Observatory sees X-rays, which the atmosphere blocks, so it must fly above it.",
+    "The Event Horizon Telescope linked radio dishes across the world to image the shadow of the black hole in M87 in 2019.",
+    "LIGO detected gravitational waves from two merging black holes in 2015. The distance change it measured was far smaller than a proton.",
+    "India's Giant Metrewave Radio Telescope near Pune has 30 dishes, each 45 m wide, and studies cold hydrogen in the early universe.",
+    "Interferometry combines several telescopes so that together they work like one telescope as wide as the gap between them.",
+    "The Voyager probes, launched in 1977, have both entered interstellar space and still send data using very small power.",
+    "The TESS and Kepler missions find planets by the tiny dip in a star's brightness when a planet crosses in front of it.",
+    "Gaia is mapping the positions and motions of about two billion stars to build a three-dimensional map of the Milky Way.",
+    "The Vera C. Rubin Observatory will photograph the whole visible southern sky every few nights to look for things that change.",
+    "Ion thrusters give very little force but very high efficiency, so they suit long, gentle journeys such as deep-space probes.",
+    "The rocket equation: delta-v = exhaust velocity × ln(initial mass / final mass). That is why rockets are mostly fuel and why staging helps.",
+    "Aerobraking and gravity assists let probes change speed and direction with almost no fuel."
+  ];
+  // research: alternate innovation prompts with a science fact, so the daily reminder teaches something new
+  (function () { var r = T.research || [], out = [], n = Math.max(r.length, SCIENCE.length); for (var i = 0; i < n; i++) { if (r[i % r.length]) out.push(r[i % r.length]); out.push("Science: " + SCIENCE[i % SCIENCE.length]); } T.research = out; })();
   function forHabit(h) {
     if (!h) return [];
     if (h.kind === "duolingo") return T["duo-" + h.lang] || T["duo-any"];
     return T[h.id] || [];
   }
-  var api = { TIPS: T, forHabit: forHabit };
+  var api = { TIPS: T, SCIENCE: SCIENCE, forHabit: forHabit };
   root.Tips = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof self !== "undefined" ? self : globalThis);
