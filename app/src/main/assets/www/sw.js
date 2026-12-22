@@ -1,5 +1,5 @@
 /* Offline shell. Lichess and font requests always go to the network. */
-var CACHE = "streakboard-v9";
+var CACHE = "streakboard-v10";
 var SHELL = ["./", "index.html", "app.css", "app.js", "core.js", "gate.js", "pyqbank.js", "pyq.js", "tips.js", "learn.js","notes.js", "fonts/DMSans.ttf", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));

@@ -366,19 +366,12 @@ function reqText(h, d) {
   if (h.kind === "timer") return fmtClock(Math.min(liveSecs(h), g * 60)) + " of " + g + " min";
   return C.progressOf(h, d) + " of " + g + " " + (h.unit || "done");
 }
-function duoRep() { return activeHabits().filter(function (h) { return h.kind === "duolingo"; })[0] || null; }
-function duoGroupHTML() {
-  var d = today(), k = state.today, ls = C.duoOn(state, k), ok = ls.filter(function (x) { return C.isDone(x, d, k); }).length;
-  return '<div class="status ' + (ok === ls.length ? "ok" : "") + '" style="margin-top:16px">' + ok + " of " + ls.length + " languages done today. The Duolingo practice counts when every language has XP.</div>" + languagesHTML();
-}
 function cardHTML(h) {
-  var grp = h.kind === "duolingo" && duoRep() === h;
-  var d = today(), k = state.today, done = grp ? C.duoDoneAll(state, k) : C.isDone(h, d, k), st = grp ? C.duoStreak(state) : C.habitStreak(state, h);
+  var d = today(), k = state.today, done = C.isDone(h, d, k), st = C.habitStreak(state, h);
   var running = !!runTimer(h.id);
   var cls = done ? "lit" : (st.n > 0 && !st.doneToday ? "risk" : "");
   var frac = h.kind === "timer" ? Math.min(1, liveSecs(h) / (C.goalOf(h, d, k) * 60 || 1)) : C.fractionOf(h, d, k);
   var chips = "";
-  if (grp) chips = '<span class="chips">' + C.duoOn(state, k).map(function (x) { var okx = C.isDone(x, d, k); return '<b class="chip' + (okx ? " ok" : "") + '">' + esc(langName(x)) + (okx ? " ✓" : "") + "</b>"; }).join("") + "</span>";
   if (h.kind === "lichess" && state.settings.lichess) {
     var l = d && d.lichess || C.emptyLichess();
     chips = '<span class="chips">' + ["bullet", "blitz", "rapid", "classical"].map(function (s) {
@@ -388,7 +381,7 @@ function cardHTML(h) {
   }
   return '<button type="button" class="card' + (done ? " done" : "") + (running ? " running" : "") + '" data-open="' + esc(h.id) + '">' +
     '<span class="mono" style="--h:' + hue(h.name) + '" aria-hidden="true">' + esc(mono(h.name)) + "</span>" +
-    '<span><span class="name">' + esc(grp ? "Duolingo language learning" : h.name) + '</span><span class="req num" data-req="' + esc(h.id) + '" style="display:block">' + esc(grp ? C.duoOn(state, k).filter(function (x) { return C.isDone(x, d, k); }).length + " of " + C.duoOn(state, k).length + " languages today" : (running ? "Running · " + reqText(h, d) : reqText(h, d))) + "</span>" +
+    '<span><span class="name">' + esc(h.name) + '</span><span class="req num" data-req="' + esc(h.id) + '" style="display:block">' + esc(running ? "Running · " + reqText(h, d) : reqText(h, d)) + "</span>" +
     (chips || '<span class="meter"><i data-meter="' + esc(h.id) + '" style="width:' + Math.round(frac * 100) + '%"></i></span>') + "</span>" +
     '<span class="flame ' + cls + '">' + FLAME + '<b class="num">' + st.n + "</b><small>" + (cls === "risk" ? "at risk" : (st.n === 1 ? "day" : "days")) + "</small></span></button>";
 }
@@ -425,9 +418,7 @@ function timeHTML(compact) {
 function secsOn_(h) { return h && C.progressOf(h, today()) + (runTimer(h.id) ? Math.floor((Date.now() - runTimer(h.id).startedAt) / 1000) : 0); }
 function todayHTML() {
   var d = today(), act = activeHabits();
-  var rep = duoRep(); act = act.filter(function (h) { return h.kind !== "duolingo" || h === rep; });
-  function dnow(h) { return h === rep ? C.duoDoneAll(state, state.today) : C.isDone(h, d, state.today); }
-  var todo = act.filter(function (h) { return !dnow(h); }), dn = act.filter(dnow);
+  var todo = act.filter(function (h) { return !C.isDone(h, d, state.today); }), dn = act.filter(function (h) { return C.isDone(h, d, state.today); });
   var h = welcomeHTML() + heroHTML() + riskHTML() + (timerHabits().length ? timeHTML(true) : "");
   if (!act.length) return h + '<div class="empty" style="margin-top:20px">No practices yet. Add one in Settings.</div>';
   if (todo.length) h += '<div class="sec"><h2>To do</h2><p>' + todo.length + ' left</p></div><div class="cards">' + todo.map(cardHTML).join("") + "</div>";
@@ -880,7 +871,7 @@ function factsHTML(h) {
   var st = C.habitStreak(state, h);
   return '<div class="facts"><div class="fact"><b class="num">' + st.n + "</b><small>Streak</small></div><div class=\"fact\"><b class=\"num\">" + C.habitBest(state, h) + "</b><small>Best</small></div><div class=\"fact\"><b class=\"num\">" + C.habitTotal(state, h) + "</b><small>Days total</small></div></div>";
 }
-function sheetBody(h) { return (h.kind === "duolingo" && duoRep() === h ? duoGroupHTML() : "") + sheetBody0(h) + learnHTML(h) + jugHTML(h) + innovationHTML(h) + '<div class="sec" style="margin:20px 0 8px"><h2 style="font-size:18px">History</h2><p>Month and year</p></div>' + calendarHTML(h.id); }
+function sheetBody(h) { return sheetBody0(h) + learnHTML(h) + jugHTML(h) + innovationHTML(h) + '<div class="sec" style="margin:20px 0 8px"><h2 style="font-size:18px">History</h2><p>Month and year</p></div>' + calendarHTML(h.id); }
 function sheetBody0(h) {
   var d = today(), k = state.today, done = C.isDone(h, d, k), g = C.goalOf(h, d, k);
   if (h.kind === "duolingo") {

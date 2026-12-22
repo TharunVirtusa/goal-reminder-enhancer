@@ -80,18 +80,14 @@
   }
 
   // S = { habits, days, today }
-  /* All Duolingo languages count as ONE practice (like Lichess): done when every language has XP that day. */
-  function duoOn(S, key) { return S.habits.filter(function (h) { return h.kind === "duolingo" && activeOn(h, key); }); }
-  function duoDoneAll(S, key) { var l = duoOn(S, key); return l.length > 0 && l.every(function (h) { return isDone(h, S.days[key], key); }); }
   function dayStats(S, key) {
-    var day = S.days[key], nd = duoOn(S, key).length;
-    var non = S.habits.filter(function (h) { return h.kind !== "duolingo"; });
+    var day = S.days[key];
     if (key === S.today) {
-      var act = non.filter(function (h) { return activeOn(h, key); });
-      return { done: act.filter(function (h) { return isDone(h, day, key); }).length + (duoDoneAll(S, key) ? 1 : 0), total: act.length + (nd ? 1 : 0) };
+      var act = S.habits.filter(function (h) { return activeOn(h, key); });
+      return { done: act.filter(function (h) { return isDone(h, day, key); }).length, total: act.length };
     }
-    var dn = non.filter(function (h) { return isDone(h, day, key); }).length + (duoDoneAll(S, key) ? 1 : 0);
-    var total = day && day.total ? Math.max(dn, day.total - Math.max(0, nd - 1)) : dn;
+    var dn = S.habits.filter(function (h) { return isDone(h, day, key); }).length;
+    var total = day && day.total ? Math.max(day.total, dn) : dn;
     return { done: dn, total: total };
   }
   function ratioFor(S, key) { var s = dayStats(S, key); return s.total ? s.done / s.total : 0; }
@@ -109,7 +105,6 @@
     if (t > 0) return { n: t, doneToday: true };
     return { n: runEndingAt(test, shift(today, -1)), doneToday: false };
   }
-  function duoStreak(S) { return streakFor(function (k) { return duoDoneAll(S, k); }, S.today); }
   function habitStreak(S, h) { return streakFor(function (k) { return isDone(h, S.days[k], k); }, S.today); }
   function overallStreak(S) { return streakFor(function (k) { return ratioFor(S, k) >= GOOD - 1e-9; }, S.today); }
   function bestRun(nums) {
@@ -152,7 +147,7 @@
     emptyLichess: emptyLichess, tallyLichess: tallyLichess, lichessDone: lichessDone, lichessFraction: lichessFraction,
     effectiveGoal: effectiveGoal, goalOf: goalOf, targetUnits: targetUnits, progressOf: progressOf, activeOn: activeOn,
     isDone: isDone, fractionOf: fractionOf, dayStats: dayStats, ratioFor: ratioFor, tierIndex: tierIndex, tierOf: tierOf,
-    habitStreak: habitStreak, overallStreak: overallStreak, duoOn: duoOn, duoDoneAll: duoDoneAll, duoStreak: duoStreak, habitBest: habitBest, habitTotal: habitTotal,
+    habitStreak: habitStreak, overallStreak: overallStreak, habitBest: habitBest, habitTotal: habitTotal,
     overallBest: overallBest, goodDays: goodDays, nextMilestone: nextMilestone, aoN: aoN, mean: mean
   };
   if (typeof module !== "undefined" && module.exports) module.exports = Core;
