@@ -179,7 +179,6 @@ function liveSecs(h) {
 }
 function startTimer(h) {
   if (runTimer(h.id)) return;
-  if (secsOn(state.today) >= DAY_CAP) { toast("17 hours are already logged today. Rest."); return; }
   if (runTimers().length >= MAX_SESSIONS) { toast("Two sessions are already running. Pause one first."); return; }
   var d = getDay(state.today); lockGoal(h, d, state.today); commitDay(state.today);
   wallFlush(); runTimers().push({ id: h.id, key: state.today, startedAt: Date.now() }); if (!state.settings.wallAt) state.settings.wallAt = Date.now();
@@ -360,7 +359,9 @@ function cardHTML(h) {
     (chips || '<span class="meter"><i data-meter="' + esc(h.id) + '" style="width:' + Math.round(frac * 100) + '%"></i></span>') + "</span>" +
     '<span class="flame ' + cls + '">' + FLAME + '<b class="num">' + st.n + "</b><small>" + (cls === "risk" ? "at risk" : (st.n === 1 ? "day" : "days")) + "</small></span></button>";
 }
-var DAY_CAP = 17 * 3600; // most hours a day can hold: the rest is sleep and meals
+var DAY_CAP = 24 * 3600; // a day has 24 hours; sleep is a timed goal too
+function plannedMin(except, extra) { return timerHabits().reduce(function (s, x) { return x === except ? s : s + C.effectiveGoal(x, state.today); }, 0) + (extra || 0); }
+function overPlan(except, mins) { var t = plannedMin(except, mins); if (t > 24 * 60) { toast("Timed goals would add up to " + Math.floor(t / 60) + " h " + (t % 60) + " m. A day has only 24 h."); return true; } return false; }
 function timerHabits() { return activeHabits().filter(function (h) { return h.kind === "timer"; }); }
 function wallPend() { var s = state.settings; return runTimers().length && s.wallAt ? Math.max(0, Math.floor((Date.now() - s.wallAt) / 1000)) : 0; }
 function wallFlush() { // real elapsed time counts once, even when two sessions overlap
@@ -379,12 +380,12 @@ function secsOn(k) {
 function hm(sec) { var m = Math.round(sec / 60); return Math.floor(m / 60) + " h " + C.pad(m % 60) + " m"; }
 function timeHTML(compact) {
   var tot = secsOn(state.today), pct = Math.min(100, Math.round(tot / DAY_CAP * 100)), planned = timerHabits().reduce(function (s, h) { return s + h.goal * 60; }, 0);
-  var h = '<div class="sec"><h2>Time today</h2><p class="num">' + hm(tot) + " of 17 h</p></div><div class=\"panel\"><div style=\"height:10px;border-radius:6px;background:var(--line);overflow:hidden\"><div style=\"height:100%;width:" + pct + '%;background:' + (tot >= DAY_CAP ? "var(--warn,#e0584a)" : "var(--accent,#ff5a1f)") + '"></div></div>';
-  h += '<p class="note" style="margin:8px 0 0">' + (tot >= DAY_CAP ? "17 hours logged. Stop here and rest; tomorrow counts too." : hm(DAY_CAP - tot) + " left in a 17 hour day.") + "</p>";
+  var h = '<div class="sec"><h2>Time today</h2><p class="num">' + hm(tot) + " of 24 h</p></div><div class=\"panel\"><div style=\"height:10px;border-radius:6px;background:var(--line);overflow:hidden\"><div style=\"height:100%;width:" + pct + '%;background:' + (tot >= DAY_CAP ? "var(--warn,#e0584a)" : "var(--accent,#ff5a1f)") + '"></div></div>';
+  h += '<p class="note" style="margin:8px 0 0">' + hm(Math.max(0, DAY_CAP - tot)) + " left in the 24 hour day." + "</p>";
   if (compact) return h + "</div>";
   var rows = timerHabits().map(function (x) { return [x, secsOn_(x)]; }).filter(function (r) { return r[1] > 0; }).sort(function (p, q) { return q[1] - p[1]; });
   h += rows.length ? rows.map(function (r) { return '<div class="row2"><span>' + esc(r[0].name) + '</span><b class="num">' + hm(r[1]) + "</b></div>"; }).join("") : '<p class="note" style="margin:8px 0 0">No time logged yet today. Start a timer on a goal.</p>';
-  h += '<div class="row2"><span>All your timed goals add up to</span><b class="num">' + hm(planned) + "</b></div>" + (planned > DAY_CAP ? '<p class="note" style="margin:6px 0 0">That is more than 17 hours. Cut some goals down in Settings so a day is possible.</p>' : "");
+  h += '<div class="row2"><span>All your timed goals add up to</span><b class="num">' + hm(planned) + "</b></div>";
   var wk = "", i; for (i = 6; i >= 0; i--) { var k = C.shift(state.today, -i), s = secsOn(k), w = Math.min(100, Math.round(s / DAY_CAP * 100)); wk += '<div class="row2"><span>' + dayLabel(k) + '</span><span style="flex:1;margin:0 10px;height:8px;border-radius:4px;background:var(--line);overflow:hidden;align-self:center"><span style="display:block;height:100%;width:' + w + '%;background:var(--accent,#ff5a1f)"></span></span><b class="num">' + hm(s) + "</b></div>"; }
   return h + '<p class="note" style="margin:12px 0 4px"><b>Last 7 days</b></p>' + wk + "</div>";
 }
@@ -896,7 +897,6 @@ function ready() {
 function tick() {
   var k = dayKeyNow();
   if (k !== state.today) { pauseAll(true); state.today = k; renderAll(); return; }
-  if (runTimers().length && secsOn(state.today) >= DAY_CAP) { pauseAll(); toast("17 hours logged today. Time to rest."); return; }
   runTimers().slice().forEach(function (t) {
     var h = find(t.id); if (!h) return;
     var secs = liveSecs(h), g = C.goalOf(h, dayOf(t.key), t.key), target = g * 60;
@@ -1029,6 +1029,7 @@ document.addEventListener("change", function (e) {
   var g = e.target.getAttribute && e.target.getAttribute("data-goal"); if (!g) return;
   var h = find(g), v = Math.max(1, Math.min(999, Math.round(+e.target.value || 0)));
   if (!h || !v) return;
+  if (h.kind === "timer" && overPlan(h, v)) { renderAll(); return; }
   h.pending = { goal: v, from: C.shift(state.today, 1) }; persistHabit(h); toast("New target starts tomorrow"); renderAll();
 });
 document.addEventListener("keydown", function (e) { if (e.key === "Escape" && state.sheet) closeSheet(); });
@@ -1036,6 +1037,7 @@ document.addEventListener("toggle", function (e) { var k = e.target && e.target.
 function addPractice() {
   var name = ($("new-name").value || "").trim(), kind = $("new-kind").value, goal = Math.max(1, Math.min(999, Math.round(+$("new-goal").value || 30)));
   if (!name) { toast("Give the practice a name"); return; }
+  if (kind === "timer" && overPlan(null, goal)) return;
   var id = C.slug(name), n = 2; while (find(id)) id = C.slug(name) + "-" + (n++);
   var h = { id: id, name: name, kind: kind, goal: kind === "lichess" ? 0 : goal, unit: kind === "cube" ? "solves" : (kind === "count" ? "items" : ""), active: true, order: state.habits.length };
   state.habits.push(h); persistHabit(h); toast(name + " added"); renderAll();
