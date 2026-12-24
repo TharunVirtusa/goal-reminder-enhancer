@@ -325,3 +325,4 @@ input,select,textarea,button{font-family:var(--body)}
 .tn-l li{margin:0 0 6px;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .tn-f li{font-family:ui-monospace,Menlo,monospace;font-size:13px}
 .tn-x li{border-left:3px solid var(--accent,#7c5cff);padding-left:8px;list-style:none;margin-left:-18px}
+.sn-t{margin:12px 0 2px;font-size:15px}
