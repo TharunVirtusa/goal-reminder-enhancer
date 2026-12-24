@@ -554,11 +554,12 @@ function duoSettingsHTML() {
     '<div class="field" style="padding-top:0"><button class="btn" type="button" data-act="save-duo">Save and verify</button></div>' +
     '<p class="help">Duolingo has no official API. A small free checker (the Cloudflare Worker in the package) reads your public profile and notices which language gained XP each day. Chess and other courses are ignored. History starts the day you set it up.</p></div>';
 }
+var CORE_LANGS = { zh: 1, ko: 1, es: 1 };
 function addLanguageHTML() {
   var have = {}; duoLangs().forEach(function (l) { have[l] = 1; });
   var opts = Object.keys(LANG_CATALOG).filter(function (c) { return !have[c]; }).sort(function (a, b) { return LANG_CATALOG[a].localeCompare(LANG_CATALOG[b]); }).map(function (c) { return '<option value="' + c + '">' + esc(LANG_CATALOG[c]) + "</option>"; }).join("");
-  var mine = state.habits.filter(function (h) { return h.kind === "duolingo" && !(h.archivedFrom && h.archivedFrom <= state.today); });
-  var rm = mine.length ? '<div class="sec"><h2>Your languages</h2><p>Remove one you no longer study</p></div><div class="group">' + mine.map(function (h) {
+  var mine = state.habits.filter(function (h) { return h.kind === "duolingo" && !CORE_LANGS[h.lang] && !(h.archivedFrom && h.archivedFrom <= state.today); });
+  var rm = mine.length ? '<div class="sec"><h2>Your languages</h2><p>Remove an extra language you added (Chinese, Korean and Spanish stay)</p></div><div class="group">' + mine.map(function (h) {
     var armed = state.rmLang === h.id;
     return '<div class="field" style="display:flex;align-items:center;gap:10px"><span style="flex:1">' + esc(langName(h)) + '</span><button type="button" class="btn small' + (armed ? "" : " sec2") + '" data-act="rm-lang" data-id="' + esc(h.id) + '">' + (armed ? "Tap again to remove" : "Remove") + "</button></div>";
   }).join("") + '<p class="help">Removing stops its card, reminders and streak from today. Days you already completed stay in your history, and you can add the language again later.</p></div>' : "";
@@ -1082,6 +1083,7 @@ document.addEventListener("click", function (e) {
   else if (act === "solved-filter") { state.solvedFilter = b.getAttribute("data-v"); renderAll(); }
   else if (act === "shorts-setup") { try { NATIVE.shortsSetup(); } catch (e) {} }
   else if (act === "rm-lang" && h) {
+    if (CORE_LANGS[h.lang]) { toast("Chinese, Korean and Spanish can't be removed"); return; }
     if (state.rmLang !== id) { state.rmLang = id; setTimeout(function () { if (state.rmLang === id) { state.rmLang = ""; renderAll(); } }, 4000); renderAll(); return; }
     state.rmLang = ""; h.archivedFrom = state.today; persistHabit(h); toast(langName(h) + " removed"); pushNative(true); renderAll();
   }
