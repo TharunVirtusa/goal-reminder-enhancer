@@ -16,6 +16,7 @@ public class ShortsBlocker extends AccessibilityService {
         if (now - last < 2500) return;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
+        if (root.getPackageName() == null || !"com.google.android.youtube".contentEquals(root.getPackageName())) { root.recycle(); return; }
         boolean shorts = false;
         try { shorts = hasShorts(root, 0); } catch (Exception ignored) {}
         root.recycle();
@@ -43,7 +44,8 @@ public class ShortsBlocker extends AccessibilityService {
         boolean hit = false;
         if (id != null) {
             String l = id.toLowerCase(java.util.Locale.ROOT), s = l.substring(l.indexOf('/') + 1);
-            if ((s.contains("reel") || s.contains("short")) && seen.size() < 60) seen.add(s);
+            if (!l.startsWith("com.google.android.youtube:")) return false;
+            if ((s.contains("reel") || s.contains("shorts")) && seen.size() < 60) seen.add(s);
             if ((s.startsWith("reel_") || s.contains("_reel") || s.startsWith("shorts_") || s.contains("shorts_player")) && !s.contains("shelf") && !s.contains("thumbnail") && !s.contains("button")) hit = true;
         }
         CharSequence cd = n.getContentDescription();
