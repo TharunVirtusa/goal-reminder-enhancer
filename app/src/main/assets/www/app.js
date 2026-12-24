@@ -1133,7 +1133,7 @@ document.addEventListener("change", function (e) {
   h.pending = { goal: v, from: C.shift(state.today, 1) }; persistHabit(h); toast("New target starts tomorrow"); renderAll();
 });
 document.addEventListener("keydown", function (e) { if (e.key === "Escape" && state.sheet) closeSheet(); });
-document.addEventListener("toggle", function (e) { var k = e.target && e.target.getAttribute && e.target.getAttribute("data-sub"); if (k) { var was = !!state.openSub[k]; state.openSub[k] = e.target.open; if (/^pq-/.test(k) && was !== e.target.open) { var qid = k.slice(3); if (e.target.open) state.pqOpenAt[qid] = Date.now(); else { delete state.pqOpenAt[qid]; delete state.pyqDraft[qid]; } renderAll(); } } }, true);
+document.addEventListener("toggle", function (e) { var k = e.target && e.target.getAttribute && e.target.getAttribute("data-sub"); if (k) { var was = !!state.openSub[k]; state.openSub[k] = e.target.open; if (/^pq-/.test(k) && was !== e.target.open) { var qid = k.slice(3); if (e.target.open) { Object.keys(state.pqOpenAt).forEach(function (o) { if (o !== qid) { delete state.pqOpenAt[o]; delete state.pyqDraft[o]; state.openSub["pq-" + o] = false; toast("Only one question at a time. The other was closed."); } }); state.pqOpenAt[qid] = Date.now(); } else { delete state.pqOpenAt[qid]; delete state.pyqDraft[qid]; } renderAll(); } } }, true);
 function addPractice() {
   var name = ($("new-name").value || "").trim(), kind = $("new-kind").value, goal = Math.max(1, Math.min(999, Math.round(+$("new-goal").value || 30)));
   if (!name) { toast("Give the practice a name"); return; }
