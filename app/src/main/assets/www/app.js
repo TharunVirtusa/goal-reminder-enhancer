@@ -783,7 +783,7 @@ function planHTML(track) {
     if (inf[t.sub].needs && t.idx === 0) items += '<p class="note" style="margin:0 0 8px">' + esc(inf[t.sub].needs) + "</p>";
     items += '<div class="btnrow" style="margin:6px 0 10px"><button type="button" class="btn" data-act="timer-toggle" data-id="gate-' + track + '-preparation">' + (runTimer("gate-" + track + "-preparation") ? "Pause the 90 minute session" : "Start the 90 minute session") + '</button></div><p class="note" style="margin:0 0 8px">One session is 90 minutes: 10 recall, 35 learn, 15 derive, 20 questions, 10 notes. Do two a day if you can.</p>';
     if (t.study.length) t.study.forEach(function (j) {
-      items += '<details class="topic" data-sub="tp-' + track + t.sub + j + '"' + (state.openSub["tp-" + track + t.sub + j] ? " open" : "") + '><summary><b>' + esc(tl[j]) + '</b><small>Learn today</small></summary>' + (topicNote(track, t.sub, j) ? '<p class="tnote">' + esc(topicNote(track, t.sub, j)) + "</p>" : "") + '<ol class="routine">' + LN.SESSION.map(function (x) { return "<li><b>" + x[1] + " min · " + esc(x[0]) + ".</b> " + esc(x[2]) + "</li>"; }).join("") + "</ol></details>";
+      items += '<details class="topic" data-sub="tp-' + track + t.sub + j + '"' + (state.openSub["tp-" + track + t.sub + j] ? " open" : "") + '><summary><b>' + esc(tl[j]) + '</b><small>Learn today</small></summary>' + topicNoteHTML(track, t.sub, j) + '<ol class="routine">' + LN.SESSION.map(function (x) { return "<li><b>" + x[1] + " min · " + esc(x[0]) + ".</b> " + esc(x[2]) + "</li>"; }).join("") + "</ol></details>";
     });
     if (t.examDay) items += '<p class="note" style="margin:8px 0">Exam day for this subject. Take the exam when you can explain every topic aloud.</p>';
     items += '<div class="btnrow"><button type="button" class="btn' + (t.examDay ? "" : " sec2") + '" data-act="ex-start" data-p="' + track + '" data-kind="subject" data-sub="' + t.sub + '">' + (r0 && r0.passedAt ? "Retake the exam" : (track === "cs" ? "Check yourself: take the exam" : "Take the subject exam")) + '</button><button type="button" class="btn sec2" data-act="pq-sub" data-p="' + track + '" data-u="' + t.sub + '">Practice 5 questions</button></div>';
@@ -794,6 +794,12 @@ function planHTML(track) {
       '<div class="btnrow"><button type="button" class="btn" data-act="ex-start" data-p="' + track + '" data-kind="revision" data-sub="' + p.final.sub + '">Revision test</button><button type="button" class="btn sec2" data-act="ex-start" data-p="' + track + '" data-kind="mock" data-sub="">Mock test (20)</button></div>';
   }
   return h + '<div class="sec"><h2>Today\'s plan</h2><p>' + (p.phase === "learn" ? "Learning phase" : (p.phase === "final" ? "Final phase" : "")) + '</p></div><div class="panel">' + items + "</div>";
+}
+function topicNoteHTML(track, sub, j) {
+  var r = self.TopicRich && self.TopicRich[track] && self.TopicRich[track][sub] && self.TopicRich[track][sub][j];
+  if (!r) { var n = topicNote(track, sub, j); return n ? '<p class="tnote">' + esc(n) + "</p>" : ""; }
+  function sec(title, arr, cls) { return arr && arr.length ? '<h5 class="tn-h">' + title + '</h5><ul class="tn-l ' + cls + '">' + arr.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : ""; }
+  return '<div class="tnote rich">' + sec("Definitions", r.d, "tn-d") + sec("Formulae", r.f, "tn-f") + sec("Derivations", r.x, "tn-x") + "</div>";
 }
 function topicNote(track, sub, j) { var t = self.TopicNotes && self.TopicNotes[track] && self.TopicNotes[track][sub]; return (t && t[j]) || ""; }
 function notesHTML(track, sub) {
@@ -807,7 +813,7 @@ function subjectsHTML(track) {
     var st = subjStatus(track, s), tl = topicsOf(track, s), key = "sj-" + track + s;
     return '<details class="subj" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + '><summary><span>' + esc(subjName(track, s)) + '<small class="st ' + st.cls + '">' + esc(st.text) + '</small></span></summary><div class="topics">' +
       '<p class="note" style="width:100%;margin:0 0 6px"><b>Questions to answer in your own words</b></p><ul class="bigq">' + inf[s].big.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" +
-      '<p class="note" style="width:100%;margin:8px 0 4px"><b>Syllabus topics</b> · tap one for its short note</p>' + tl.map(function (t, i) { var tk = "tn-" + track + s + i; return '<details class="topic" data-sub="' + tk + '"' + (state.openSub[tk] ? " open" : "") + "><summary><b>" + esc(t) + '</b></summary><p class="tnote">' + esc(topicNote(track, s, i)) + "</p></details>"; }).join("") +
+      '<p class="note" style="width:100%;margin:8px 0 4px"><b>Syllabus topics</b> · tap one for its short note</p>' + tl.map(function (t, i) { var tk = "tn-" + track + s + i; return '<details class="topic" data-sub="' + tk + '"' + (state.openSub[tk] ? " open" : "") + "><summary><b>" + esc(t) + '</b></summary>' + topicNoteHTML(track, s, i) + "</details>"; }).join("") +
       '<div class="btnrow" style="width:100%"><button type="button" class="btn small" data-act="ex-start" data-p="' + track + '" data-kind="subject" data-sub="' + s + '">Take the exam</button></div></div></details>';
   }).join("") + "</div>";
 }
