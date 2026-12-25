@@ -179,6 +179,7 @@ function liveSecs(h) {
 }
 function startTimer(h) {
   if (runTimer(h.id)) return;
+  if (autoOn(h) && autoRange(h, state.today)) { toast(h.name + " is counted automatically from the clock (" + autoText(h) + "). Turn it off in Settings to use the timer."); return; }
   if (runTimers().length >= MAX_SESSIONS) { toast("Two sessions are already running. Pause one first."); return; }
   var d = getDay(state.today); lockGoal(h, d, state.today); commitDay(state.today);
   wallFlush(); runTimers().push({ id: h.id, key: state.today, startedAt: Date.now() }); if (!state.settings.wallAt) state.settings.wallAt = Date.now();
@@ -192,6 +193,46 @@ function pauseTimer(id, silent) {
   state.settings.timers = runTimers().filter(function (x) { return x !== t; }); if (!state.settings.timers.length) state.settings.wallAt = 0;
   commitDay(t.key); persistSettings(); if (!state.settings.timers.length) keepAwake(false);
   if (!silent) { celebrate(before); renderAll(); }
+}
+
+/* ---- automatic time: fixed routines (work, sleep) are credited from the clock, no start/stop needed ---- */
+var AUTO_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], lastAuto = 0;
+function autoOn(h) { return !!(h && h.kind === "timer" && h.auto && h.auto.days && h.auto.days.length && /^\d\d:\d\d$/.test(h.auto.from || "") && /^\d\d:\d\d$/.test(h.auto.to || "")); }
+function atKey(k, hhmm, addDays) { var p = k.split("-"), t = hhmm.split(":"); return new Date(+p[0], +p[1] - 1, +p[2] + (addDays || 0), +t[0], +t[1], 0, 0).getTime(); }
+function autoRange(h, k) { // window that belongs to day k: overnight windows (sleep) belong to the day you wake up
+  var a = h.auto, p = k.split("-"), dow = new Date(+p[0], +p[1] - 1, +p[2]).getDay();
+  if (a.days.indexOf(dow) < 0) return null;
+  var over = a.to <= a.from;
+  return { start: atKey(k, a.from, over ? -1 : 0), end: atKey(k, a.to, 0) };
+}
+function applyAuto(force) {
+  if (!force && Date.now() - lastAuto < 30000) return; lastAuto = Date.now();
+  var changed = false;
+  state.habits.forEach(function (h) {
+    if (!autoOn(h) || !C.activeOn(h, state.today)) return;
+    for (var i = 0; i <= 3; i++) {
+      var k = C.shift(state.today, -i); if (h.auto.since && k < h.auto.since) continue;
+      var r = autoRange(h, k); if (!r) continue;
+      var secs = Math.max(0, Math.floor((Math.min(Date.now(), r.end) - r.start) / 1000)); if (!secs) continue;
+      var d = getDay(k); d.auto = d.auto || {}; var done = d.auto[h.id] || 0, diff = secs - done;
+      if (diff < 1) continue;
+      lockGoal(h, d, k); d.progress[h.id] = (d.progress[h.id] || 0) + diff; d.auto[h.id] = secs; commitDay(k); changed = true;
+    }
+  });
+  if (changed) renderAll();
+}
+function autoText(h) { if (!autoOn(h)) return "Off"; var a = h.auto; return a.days.slice().sort().map(function (x) { return AUTO_DAYS[x]; }).join(" ") + " · " + a.from + " to " + a.to + (a.to <= a.from ? " (overnight)" : ""); }
+function autoFormHTML(h) {
+  var a = h.auto || { days: [1, 2, 3, 4, 5], from: "09:00", to: "17:00" };
+  return '<div class="field"><label>Days</label><div class="btnrow" style="flex-wrap:wrap;gap:6px">' + AUTO_DAYS.map(function (n, i) { return '<label style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" class="auto-day" value="' + i + '"' + (a.days.indexOf(i) >= 0 ? " checked" : "") + "> " + n + "</label>"; }).join("") + '</div></div>' +
+    '<div class="field"><label>From</label><input id="auto-from" type="time" value="' + esc(a.from) + '"></div><div class="field"><label>To (earlier than From means overnight)</label><input id="auto-to" type="time" value="' + esc(a.to) + '"></div>' +
+    '<div class="btnrow"><button type="button" class="btn small" data-act="auto-save" data-id="' + esc(h.id) + '">Save</button><button type="button" class="btn sec2 small" data-act="auto-off" data-id="' + esc(h.id) + '">Turn off</button></div>';
+}
+function autoSettingsHTML() {
+  var list = timerHabits().filter(function (h) { return !(h.archivedFrom && h.archivedFrom <= state.today); });
+  if (!list.length) return "";
+  return '<div class="sec"><h2>Automatic time</h2><p>No start or stop</p></div><div class="group"><p class="help" style="padding-top:14px">For routines you cannot forget about, like work or sleep, set the hours here. The time is added from the clock on its own, even if the app is closed, and the practice counts when the target is reached. Use it only for fixed routines.</p>' +
+    list.map(function (h) { return '<div class="row"><div class="l"><b>' + esc(h.name) + "</b><small>" + esc(autoText(h)) + '</small></div><button class="btn sec2 small" type="button" data-act="auto-edit" data-id="' + esc(h.id) + '">' + (state.autoEdit === h.id ? "Close" : "Set") + "</button></div>" + (state.autoEdit === h.id ? autoFormHTML(h) : ""); }).join("") + "</div>";
 }
 function pauseAll(silent) { runTimers().slice().forEach(function (t) { pauseTimer(t.id, silent); }); }
 function keepAwake(on) {
@@ -455,6 +496,7 @@ function settingsHTML() {
       (p.kind !== "lichess" && p.kind !== "duolingo" && !arch ? '<input class="goal num" id="goal-' + esc(p.id) + '" type="number" inputmode="numeric" min="1" max="999" value="' + goalNow + '" aria-label="Target for ' + esc(p.name) + '" data-goal="' + esc(p.id) + '">' : "") +
       '<button class="btn sec2 small" type="button" data-act="' + (p.archivedFrom ? "restore" : "archive") + '" data-id="' + esc(p.id) + '">' + (p.archivedFrom ? "Restore" : "Archive") + "</button></div></div>";
   }).join("") + "</div>";
+  h += autoSettingsHTML();
   h += '<div class="sec"><h2>Add a practice</h2></div><div class="group"><div class="field"><label for="new-name">Name</label><input id="new-name" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Calligraphy"></div>' +
     '<div class="field" style="padding-top:0"><label for="new-kind">How it is completed</label><select id="new-kind"><option value="timer">Timer (minutes)</option><option value="count">Counter (items)</option><option value="cube">Cube timer (solves)</option>' + (hasLi ? "" : '<option value="lichess">Lichess wins (verified)</option>') + '</select></div>' +
     '<div class="field" style="padding-top:0"><label for="new-goal">Target (minutes or items)</label><input id="new-goal" type="number" inputmode="numeric" min="1" max="999" value="30"></div>' +
@@ -670,6 +712,10 @@ function pyqSubmit(id) {
   if (pyqHabit) { lockGoal(pyqHabit, d, state.today); d.progress[pyqHabit.id] = pyqCount(d); }
   commitDay(state.today); vibe(m[id].ok ? 15 : [10, 40, 10]); celebrate(before); renderAll();
 }
+function pqExplain(q) {
+  var t = self.PyqExpl && self.PyqExpl[q.id];
+  return t ? '<div class="pqx"><b>Explanation</b><p>' + esc(t) + "</p></div>" : "";
+}
 function pqCard(q) {
   var e = pyqEntry(today(), q.t, q.id), draft = state.pyqDraft[q.id];
   if (state.openSub["pq-" + q.id] && !state.pqOpenAt[q.id] && !e) state.pqOpenAt[q.id] = Date.now();
@@ -679,7 +725,7 @@ function pqCard(q) {
   var h = '<details class="pq" data-sub="' + key + '"' + (state.openSub[key] ? " open" : "") + '><summary><span class="pqt"><b>' + esc(label) + '</b><small>' + esc(subjName(q.t, q.u)) + '</small><span class="pills"><i class="pill ' + q.k.toLowerCase() + '">' + (q.k === "MSQ" ? "Select all" : (q.k === "NAT" ? "Number" : "One answer")) + '</i><i class="pill">' + q.m + (q.m > 1 ? " marks" : " mark") + "</i></span></span>" + st + "</summary>";
   if (state.openSub[key]) h += '<div class="pqwrap"><img class="pqimg" src="pyq/' + q.id + '.png" alt="' + esc(label) + '"></div><p class="note" style="margin:0 0 8px">Swipe sideways if the question is wider than the screen.</p>' + (e ? "" : '<div class="think"><i data-pqbar="' + q.id + '"></i></div>');
   if (e) {
-    h += '<div class="pqr ' + (e.ok ? "ok" : "bad") + '"><b>' + (e.ok ? "Correct" : "Not correct") + "</b> · You answered " + esc(Array.isArray(e.a) ? e.a.join(", ") : e.a) + (e.ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div>";
+    h += '<div class="pqr ' + (e.ok ? "ok" : "bad") + '"><b>' + (e.ok ? "Correct" : "Not correct") + "</b> · You answered " + esc(Array.isArray(e.a) ? e.a.join(", ") : e.a) + (e.ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div>" + pqExplain(q);
   } else if (state.openSub[key]) {
     if (q.k === "NAT") h += '<div class="pqa"><input id="pq-n-' + q.id + '" class="pqn" type="text" inputmode="decimal" autocomplete="off" placeholder="Your answer" value="' + esc(draft || "") + '" data-pq-n="' + q.id + '"></div>';
     else h += '<div class="pqa">' + ["A", "B", "C", "D"].map(function (o) {
@@ -748,7 +794,7 @@ function examCard(q, ex, review) {
   h += '<div class="pqwrap"><img class="pqimg" loading="lazy" src="pyq/' + q.id + '.png" alt="' + esc(label) + '"></div>';
   if (review) {
     var ok = PQ.hasAnswer(q, a) && PQ.grade(q, a);
-    h += '<div class="pqr ' + (ok ? "ok" : "bad") + '"><b>' + (ok ? "Correct" : (PQ.hasAnswer(q, a) ? "Not correct" : "Not answered")) + "</b>" + (PQ.hasAnswer(q, a) ? " · You answered " + esc(Array.isArray(a) ? a.join(", ") : a) : "") + (ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div>";
+    h += '<div class="pqr ' + (ok ? "ok" : "bad") + '"><b>' + (ok ? "Correct" : (PQ.hasAnswer(q, a) ? "Not correct" : "Not answered")) + "</b>" + (PQ.hasAnswer(q, a) ? " · You answered " + esc(Array.isArray(a) ? a.join(", ") : a) : "") + (ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div>" + pqExplain(q);
   } else if (q.k === "NAT") h += '<div class="pqa"><input id="ex-n-' + q.id + '" class="pqn" type="text" inputmode="decimal" autocomplete="off" placeholder="Your answer" value="' + esc(a || "") + '" data-ex-n="' + q.id + '"></div>';
   else h += '<div class="pqa">' + ["A", "B", "C", "D"].map(function (o) { var on = q.k === "MSQ" ? (a || []).indexOf(o) >= 0 : a === o; return '<button type="button" class="pqo' + (on ? " on" : "") + '" data-act="ex-pick" data-id="' + q.id + '" data-v="' + o + '" aria-pressed="' + on + '">' + o + "</button>"; }).join("") + "</div>";
   return h + "</div>";
@@ -840,7 +886,7 @@ function solvedHTML(track) {
       var q = r.q, qk = "svq-" + q.id, open = state.openSub[qk];
       return '<details class="pq" data-sub="' + qk + '"' + (open ? " open" : "") + '><summary><span class="pqt"><b>GATE ' + q.y + " " + esc(q.s) + " · Q" + q.q + "</b><small>" + dayLabel(r.k) + " · " + q.k + '</small></span><span class="pqs ' + (r.e.ok ? "ok" : "bad") + '">' + (r.e.ok ? "Correct" : "Not correct") + "</span></summary>" +
         '<div class="pqwrap"><img class="pqimg" loading="lazy" src="pyq/' + q.id + '.png" alt="Question"></div>' +
-        '<div class="pqr ' + (r.e.ok ? "ok" : "bad") + '"><b>Your answer</b> ' + esc(Array.isArray(r.e.a) ? r.e.a.join(", ") : r.e.a) + (r.e.ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div></details>";
+        '<div class="pqr ' + (r.e.ok ? "ok" : "bad") + '"><b>Your answer</b> ' + esc(Array.isArray(r.e.a) ? r.e.a.join(", ") : r.e.a) + (r.e.ok ? "" : ". Official key: " + esc(PQ.keyText(q))) + "</div>" + pqExplain(q) + "</details>";
     }).join("") + "</div></details>";
   });
   return h + "</div>";
@@ -896,6 +942,10 @@ function sheetBody0(h) {
         : '<p class="note">Connect Duolingo in Settings first.</p>') +
       '<div class="sec" style="margin:18px 0 8px"><h2 style="font-size:18px">Last 12 weeks</h2><p>' + (du.since ? "Tracking since " + esc(du.since) : "") + "</p></div><div class=\"panel\">" + habitCal(h, 12) + "</div>" +
       '<p class="note">Counts only XP earned in the ' + ln + " course. Chess, Math, Music and your other languages never count." + "</p>" + factsHTML(h);
+  }
+  if (h.kind === "timer" && autoOn(h) && autoRange(h, state.today)) {
+    var asecs = liveSecs(h), atgt = g * 60;
+    return dialHTML(Math.min(1, asecs / atgt), fmtClock(asecs), "of " + g + " min", done) + '<p class="note">Counted automatically from the clock: ' + esc(autoText(h)) + ". Nothing to start or stop. Change it in Settings.</p>" + factsHTML(h);
   }
   if (h.kind === "timer") {
     var running = !!runTimer(h.id), secs = liveSecs(h), target = g * 60;
@@ -983,7 +1033,7 @@ function pqTick() {
   if (eb && state.exam && !state.exam.result) { var ex = state.exam, el = Math.floor((Date.now() - ex.startedAt) / 1000), need = ex.ids.length * PQ_MIN; eb.classList.toggle("sec2", el < need); eb.setAttribute("data-wait", el < need ? need - el : ""); }
 }
 function tick() {
-  pqTick();
+  pqTick(); applyAuto();
   var k = dayKeyNow();
   if (k !== state.today) { pauseAll(true); state.today = k; renderAll(); return; }
   runTimers().slice().forEach(function (t) {
@@ -1075,6 +1125,13 @@ document.addEventListener("click", function (e) {
     var msg = restoreBackup(rt); state.restoreArm = false;
     if (msg) toast(msg); else toast("Backup restored");
     renderAll();
+  }
+  else if (act === "auto-edit" && h) { state.autoEdit = state.autoEdit === h.id ? null : h.id; renderAll(); }
+  else if (act === "auto-off" && h) { delete h.auto; state.autoEdit = null; persistHabit(h); toast("Automatic time turned off for " + h.name); renderAll(); }
+  else if (act === "auto-save" && h) {
+    var dd = [].slice.call(document.querySelectorAll(".auto-day:checked")).map(function (x) { return +x.value; }), fr = $("auto-from").value, to = $("auto-to").value;
+    if (!dd.length || !fr || !to || fr === to) { toast("Pick at least one day and two different times"); return; }
+    h.auto = { days: dd, from: fr, to: to, since: state.today }; state.autoEdit = null; persistHabit(h); lastAuto = 0; applyAuto(true); toast(h.name + " is now counted automatically"); renderAll();
   }
   else if (act === "idea-save") {
     var it = ($("idea-text").value || "").trim(); if (!it) { toast("Write the idea first"); return; }
@@ -1246,7 +1303,22 @@ function autoVerify() {
   if (state.ready && duoReady() && (NATIVE_DUO || state.mode !== "db") && !state.duo.busy && Date.now() - state.duo.at > 300000) verifyDuolingo();
   if (state.ready && state.settings.lichess && state.mode !== "db" && !state.lich.busy && Date.now() - state.lich.at > 120000) verifyLichess(false);
 }
+/* one-time: solves under 45 s were logged before the speed ladder locked them; they must not count as top solves */
+function cleanCube() {
+  if (state.settings.cubeClean45) return;
+  state.settings.cubeClean45 = 1; persistSettings();
+  state.habits.filter(function (h) { return h.kind === "cube"; }).forEach(function (h) {
+    var all = cubeAll(h), ok = all.filter(function (x) { return x.ms >= 45000 && x.ms < 60000; }).length;
+    if (ok >= CUBE_NEED) return; // the ladder was legitimately unlocked
+    Object.keys(state.days).forEach(function (k) {
+      var d = state.days[k], a = d && d.logs && d.logs[h.id]; if (!a) return;
+      var keep = a.filter(function (ms) { return ms >= 45000; });
+      if (keep.length !== a.length) { d.logs[h.id] = keep; d.progress[h.id] = keep.length; commitDay(k); }
+    });
+  });
+}
 function resumeThings() {
+  cleanCube(); applyAuto(true);
   if (runTimers().length) keepAwake(true);
   if (state.settings.lichess && state.mode !== "db") verifyLichess(false);
   if (duoReady() && (NATIVE_DUO || state.mode !== "db")) verifyDuolingo();
