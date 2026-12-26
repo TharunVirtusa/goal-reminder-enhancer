@@ -327,3 +327,13 @@ input,select,textarea,button{font-family:var(--body)}
 .tn-x li{border-left:3px solid var(--accent,#7c5cff);padding-left:8px;list-style:none;margin-left:-18px}
 .sn-t{margin:12px 0 2px;font-size:15px}
 .pqx{margin:8px 0 0;padding:10px 12px;border-radius:12px;background:var(--card2,rgba(124,92,255,.08));font-size:14px;line-height:1.55}.pqx b{display:block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}.pqx p{margin:0}
+
+.cs-net{display:grid;gap:1px;width:max-content;margin:8px auto;--cs:17px}
+.cs-e{width:var(--cs);height:var(--cs);display:block}
+.cs-s{width:var(--cs);height:var(--cs);display:block;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.35);transition:background .25s,transform .25s}
+.cs-mv{transform:scale(.82);box-shadow:inset 0 0 0 2px #111}
+.cs-st{text-align:center;font-size:13px;color:var(--muted);min-height:18px;margin:2px 0 8px}
+.ins .btnrow{margin-top:6px}
+.plan summary{cursor:pointer;list-style:none;font-size:14.5px}.plan summary::-webkit-details-marker{display:none}
+.pb{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--line);padding:10px 0;color:inherit;font:inherit}
+.pb .pt{flex:0 0 96px;font-weight:600;font-size:13.5px}.pb .pn{flex:1}.pb .pn small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}

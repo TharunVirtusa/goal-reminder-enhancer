@@ -1,6 +1,7 @@
 (function () {
 "use strict";
 var C = self.Core;
+var DY = self.Daily;
 var NATIVE = self.StreakNative || null; // present only inside the Android app
 var NATIVE_DUO = !!(NATIVE && typeof NATIVE.duoRefresh === "function"); // the phone itself reads Duolingo, no checker needed
 if (NATIVE) { try { document.documentElement.setAttribute("data-theme", NATIVE.isDark() ? "dark" : "light"); } catch (e) {} }
@@ -290,11 +291,67 @@ function cubeLadderHTML(h) {
   var lad = cubeLadder(h);
   return '<div class="panel" style="margin-top:10px"><div class="eyebrow">Speed ladder</div><p style="margin:6px 0 4px">Solves under ' + lad.floor + ' seconds are locked.' + (lad.step ? " Unlock " + lad.next + " s with 20 solves under " + lad.step + " s: <b>" + lad.have + " of 20</b>." : " You are at the final step: 15 seconds.") + '</p><div class="meter"><i style="width:' + Math.round(lad.have / CUBE_NEED * 100) + '%"></i></div></div>';
 }
+
+/* ---- daily cube insight: understand one algorithm at a time ---- */
+var insOff = 0, insSim = null;
+function insMap() { return (state.settings.cubeIns = state.settings.cubeIns || {}); }
+function curIns() { return DY.pick(state.today, insOff); }
+function insightHTML() {
+  var ins = curIns(), m = insMap(), got = Object.keys(m).length, done = !!m[state.today];
+  return '<div class="sec" style="margin:4px 0 8px"><h2 style="font-size:18px">Understand one algorithm</h2><p>' + got + ' understood so far</p></div><div class="panel ins">' +
+    '<div class="eyebrow">' + (done ? "Done today" : "Today\'s task") + ' · not about speed</div><p style="margin:6px 0 4px"><b>' + esc(ins.name) + '</b></p>' +
+    '<div class="cs-net" id="cube-sim" aria-label="Animated cube net"></div><div class="cs-st" id="sim-st" aria-live="polite">Press Play and watch the counter</div>' +
+    '<div class="btnrow"><button type="button" class="btn small" id="sim-play" data-act="sim-play">Play</button><button type="button" class="btn sec2 small" data-act="sim-step">Step</button><button type="button" class="btn sec2 small" data-act="sim-reset">Reset</button></div>' +
+    '<p style="margin:12px 0 4px"><b>Why it works</b></p><p class="note" style="margin:0 0 8px">' + esc(ins.why) + '</p>' +
+    '<p class="note" style="margin:0 0 8px"><b>Watch for:</b> ' + esc(ins.watch) + '</p>' +
+    '<p style="margin:8px 0 4px"><b>Think first:</b> ' + esc(ins.ask) + '</p><div class="btnrow"><button type="button" class="btn sec2 small" data-act="ins-reveal">Show answer</button></div><p class="note" id="ins-ans" hidden style="margin:6px 0 0">' + esc(ins.ans) + '</p>' +
+    '<div class="btnrow" style="margin-top:12px"><button type="button" class="btn small" data-act="ins-done"' + (done ? " disabled" : "") + '>' + (done ? "Understood today ✓" : "I understood it") + '</button><button type="button" class="btn sec2 small" data-act="ins-next">Another one</button></div>' +
+    '<p class="note" style="margin:8px 0 0">Then try one slow turn by hand on your own cube and compare. Invent a variation, such as a different second turn, and predict the result before you test it.</p></div>';
+}
+function initInsight() {
+  var el = $("cube-sim"); if (!el) { insSim = null; return; }
+  insSim = DY.Sim(el, function (i, stopped) {
+    var st = $("sim-st"), pb = $("sim-play");
+    if (stopped && pb) pb.textContent = "Play";
+    if (!i) return;
+    if (pb) pb.textContent = insSim && insSim.running() ? "Pause" : "Play";
+    if (st) st.textContent = (i.move ? "Move " + i.move + " · " : "") + "repeat " + i.rep + " of " + i.reps + " · step " + i.pos + "/" + i.total + " · " + i.bad + " stickers out of place" + (i.bad === 0 && i.pos > 0 ? " · back home!" : "");
+  });
+  insSim.load(curIns());
+}
+function dayPlanHTML() {
+  var now = Date.now(), d = today(), tom = C.shift(state.today, 1), busy = [], end = atKey(state.today, "23:00", 0), sleepSet = false;
+  state.habits.forEach(function (x) {
+    if (!autoOn(x) || !C.activeOn(x, state.today)) return;
+    var r = autoRange(x, state.today); if (r) busy.push([r.start, r.end]);
+    if (/sleep/i.test(x.name)) { var nx = autoRange(x, tom); if (nx) { end = nx.start; sleepSet = true; } }
+  });
+  if (now >= end - 15 * 60000) return "";
+  var tasks = [];
+  activeHabits().forEach(function (x) {
+    if (autoOn(x) || C.isDone(x, d, state.today)) return;
+    var remain = 0;
+    if (x.kind === "timer") remain = Math.max(0, Math.ceil(C.goalOf(x, d, state.today) - liveSecs(x) / 60));
+    else if (x.kind === "cube") remain = 15; else if (x.kind === "pyq") remain = 45; else if (x.kind === "lichess") remain = 30; else if (x.kind === "duolingo") remain = 8; else remain = 15;
+    if (remain <= 0) return;
+    var sl = DY.slug(x.name); tasks.push({ id: x.id, name: x.name, slug: sl, remain: remain, floor: DY.FLOOR[sl] || Math.min(remain, 15) });
+  });
+  if (!tasks.length) return "";
+  var P = DY.plan(tasks, DY.freeSlots(now, end, busy)), dow = new Date().getDay(), t2 = function (ms) { var q = new Date(ms); return C.pad(q.getHours()) + ":" + C.pad(q.getMinutes()); };
+  var hm2 = function (min) { return Math.floor(min / 60) + " h " + C.pad(min % 60) + " m"; };
+  var verdict = P.mode === "full" ? "Everything fits today. Here is a calm order." : (P.needMin <= P.free ? "Not everything fits, so this is your <b>minimum day</b>: a smaller version of each goal. Do the minimums and the day still counts." : "Even the minimums do not fit by " + hm2(P.needMin - P.free) + ". Do the first ones and skip the last, rather than rushing them all.");
+  return '<details class="panel plan" style="margin-top:12px"' + (state.openSub.plan ? " open" : "") + ' data-sub="plan"><summary><b>Your day plan</b> · free ' + hm2(P.free) + " · goals " + hm2(P.need) + '</summary><p class="note" style="margin:8px 0">' + verdict + (sleepSet ? "" : " Set your sleep time in Settings for an exact plan.") + "</p>" +
+    P.blocks.map(function (b) {
+      var st = DY.STEPS[b.t.slug]; return '<button type="button" class="pb" data-open="' + esc(b.t.id) + '"><span class="pt num">' + t2(b.start) + "–" + t2(b.end) + '</span><span class="pn"><b>' + esc(b.t.name) + '</b> · ' + b.min + " min" + (b.min < b.t.remain ? " (minimum)" : "") + (st ? "<small>" + esc(st(dow)) + "</small>" : "") + "</span></button>";
+    }).join("") +
+    (P.skipped.length ? '<p class="note" style="margin:8px 0 0"><b>Not today:</b> ' + P.skipped.map(function (t) { return esc(t.name); }).join(", ") + ". Start them first tomorrow.</p>" : "") +
+    '<p class="note" style="margin:10px 0 0"><b>How to use it:</b> do the first block now. If you are tempted to skip, only promise 2 minutes; starting is the hard part. Blocks run one after another with 5 minute gaps, so a late start moves everything later, nothing is lost.</p></details>';
+}
 function cubeExtraHTML(h) {
   var all = cubeAll(h), ms = all.map(function (x) { return x.ms; });
   var pb = cubePB(), best = ms.length ? Math.min.apply(null, ms) : null; if (pb && (best == null || pb < best)) best = pb;
   var plan = LN.CUBE_PLAN.filter(function (p) { return best == null || best >= p.under * 1000; })[0] || LN.CUBE_PLAN[LN.CUBE_PLAN.length - 1]; // next time barrier still ahead of you
-  var planHtml = '<div class="sec" style="margin:20px 0 8px"><h2 style="font-size:18px">Your plan</h2><p>' + (best ? "Best " + fmtMs(best) : "") + '</p></div><div class="panel"><div class="eyebrow">' + esc(plan.name) + '</div><ul class="bigq" style="margin-top:6px">' + plan.steps.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>";
+  var planHtml = insightHTML() + '<div class="sec" style="margin:20px 0 8px"><h2 style="font-size:18px">Your plan</h2><p>' + (best ? "Best " + fmtMs(best) : "") + '</p></div><div class="panel"><div class="eyebrow">' + esc(plan.name) + '</div><ul class="bigq" style="margin-top:6px">' + plan.steps.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>";
   var days = {}; all.forEach(function (x) { days[x.k] = 1; });
   var cur12 = C.aoN(ms, 12), top = all.slice().sort(function (a, b) { return a.ms - b.ms; }).slice(0, 5);
   var t = function (v, l) { return '<div class="tile"><b class="num">' + (v == null ? "–" : v) + "</b><small>" + l + "</small></div>"; };
@@ -460,7 +517,7 @@ function secsOn_(h) { return h && C.progressOf(h, today()) + (runTimer(h.id) ? M
 function todayHTML() {
   var d = today(), act = activeHabits();
   var todo = act.filter(function (h) { return !C.isDone(h, d, state.today); }), dn = act.filter(function (h) { return C.isDone(h, d, state.today); });
-  var h = welcomeHTML() + heroHTML() + riskHTML() + (timerHabits().length ? timeHTML(true) : "");
+  var h = welcomeHTML() + heroHTML() + riskHTML() + dayPlanHTML() + (timerHabits().length ? timeHTML(true) : "");
   if (!act.length) return h + '<div class="empty" style="margin-top:20px">No practices yet. Add one in Settings.</div>';
   if (todo.length) h += '<div class="sec"><h2>To do</h2><p>' + todo.length + ' left</p></div><div class="cards">' + todo.map(cardHTML).join("") + "</div>";
   if (dn.length) h += '<div class="sec"><h2>Completed</h2><p>' + dn.length + ' done</p></div><div class="cards">' + dn.map(cardHTML).join("") + "</div>";
@@ -1053,6 +1110,7 @@ function dayKeyNow() { return C.dayKey(new Date()); }
 
 /* ---- cube pad ---- */
 function bindCube() {
+  initInsight();
   var pad = $("cube-pad"); if (!pad) return;
   var h = find(state.sheet);
   function loop() { var el = $("cube-time"); if (el && cube.running) { el.textContent = fmtMs(performance.now() - cube.start); cube.raf = requestAnimationFrame(loop); } }
@@ -1133,6 +1191,12 @@ document.addEventListener("click", function (e) {
     if (!dd.length || !fr || !to || fr === to) { toast("Pick at least one day and two different times"); return; }
     h.auto = { days: dd, from: fr, to: to, since: state.today }; state.autoEdit = null; persistHabit(h); lastAuto = 0; applyAuto(true); toast(h.name + " is now counted automatically"); renderAll();
   }
+  else if (act === "sim-play") { if (insSim) { if (insSim.running()) insSim.stop(); else insSim.play(); var pb = $("sim-play"); if (pb) pb.textContent = insSim.running() ? "Pause" : "Play"; } }
+  else if (act === "sim-step") { if (insSim) { insSim.stop(); insSim.step(); } }
+  else if (act === "sim-reset") { if (insSim) insSim.reset(); }
+  else if (act === "ins-reveal") { var an = $("ins-ans"); if (an) an.hidden = !an.hidden; b.textContent = an && !an.hidden ? "Hide answer" : "Show answer"; }
+  else if (act === "ins-next") { insOff++; renderSheet(); }
+  else if (act === "ins-done") { insMap()[state.today] = curIns().id; persistSettings(); toast("Nice. One more algorithm understood"); renderSheet(); }
   else if (act === "idea-save") {
     var it = ($("idea-text").value || "").trim(); if (!it) { toast("Write the idea first"); return; }
     ideas().push({ k: state.today, t: it }); if (ideas().length > 300) ideas().shift(); persistSettings(); toast("Idea saved"); renderSheet();
